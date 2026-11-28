@@ -66,16 +66,16 @@ pub fn spawn_state_worker(
     socket: PathBuf,
     stop: Arc<AtomicBool>,
     fan: Arc<Mutex<FanConfig>>,
+    latest: Arc<Mutex<State>>,
     events: EventSender,
 ) {
     let _ = std::thread::Builder::new()
         .name("victus-tray-state".into())
         .spawn(move || {
-            let mut state = State::default();
             let mut retry = 1_u64;
             while !stop.load(Ordering::Relaxed) {
                 if let Ok(value) = fetched_state(&socket) {
-                    update_state(&value, &mut state, &fan, &events);
+                    update_state(&value, &latest, &fan, &events);
                     retry = 1;
                 } else {
                     wait_before_retry(&stop, retry);
@@ -99,7 +99,7 @@ pub fn spawn_state_worker(
                                         if let Ok(value) =
                                             serde_json::from_str::<Value>(body.trim())
                                         {
-                                            update_state(&value, &mut state, &fan, &events);
+                                            update_state(&value, &latest, &fan, &events);
                                         }
                                     } else if line.starts_with("ERR\t") {
                                         break;
@@ -141,11 +141,18 @@ fn fetched_state(socket: &Path) -> Result<Value, String> {
     serde_json::from_str(&body).map_err(|_| "Daemon state was not valid".to_owned())
 }
 
-fn update_state(value: &Value, state: &mut State, fan: &Mutex<FanConfig>, events: &EventSender) {
+fn update_state(
+    value: &Value,
+    latest: &Mutex<State>,
+    fan: &Mutex<FanConfig>,
+    events: &EventSender,
+) {
     let config = config_from_value(value.get("fan").unwrap_or(&Value::Null));
     *fan.lock().expect("tray fan state") = config.clone();
-    *state = merge_state(value, state, &config);
-    events.send(Event::State(state.clone()));
+    let previous = latest.lock().expect("tray latest state").clone();
+    let state = merge_state(value, &previous, &config);
+    *latest.lock().expect("tray latest state") = state.clone();
+    events.send(Event::State(state));
 }
 
 fn merge_state(value: &Value, previous: &State, config: &FanConfig) -> State {
@@ -175,14 +182,11 @@ fn merge_state(value: &Value, previous: &State, config: &FanConfig) -> State {
     }
 }
 
-pub fn spawn_command_worker(
-    socket: PathBuf,
-    commands: mpsc::Receiver<Command>,
-    fan: Arc<Mutex<FanConfig>>,
-    events: EventSender,
-) {
+/// UI lifecycle commands run on their own thread so tray Quit and window
+/// activation are never queued behind long-running hardware writes.
+pub fn spawn_ui_worker(commands: mpsc::Receiver<Command>, events: EventSender) {
     let _ = std::thread::Builder::new()
-        .name("victus-tray-command".into())
+        .name("victus-tray-ui".into())
         .spawn(move || {
             while let Ok(command) = commands.recv() {
                 match command {
@@ -198,6 +202,27 @@ pub fn spawn_command_worker(
                             eprintln!("tray UI activation: {error}");
                         }
                     }
+                    Command::Shutdown => break,
+                    Command::Profile(_) | Command::Fan(_) => {
+                        // Hardware work is routed to the hardware worker.
+                    }
+                }
+            }
+        });
+}
+
+pub fn spawn_hardware_worker(
+    socket: PathBuf,
+    commands: mpsc::Receiver<Command>,
+    fan: Arc<Mutex<FanConfig>>,
+    latest: Arc<Mutex<State>>,
+    events: EventSender,
+) {
+    let _ = std::thread::Builder::new()
+        .name("victus-tray-hardware".into())
+        .spawn(move || {
+            while let Ok(command) = commands.recv() {
+                match command {
                     Command::Profile(index) => {
                         if let Err(error) = transact(
                             &socket,
@@ -207,24 +232,44 @@ pub fn spawn_command_worker(
                         .and_then(|line| parse_status_response(&line))
                         {
                             eprintln!("tray profile: {error}");
+                            restore_known_state(&latest, &fan, &events);
                         }
                     }
                     Command::Fan(mode) => {
                         let current = fan.lock().expect("tray fan state").clone();
+                        let mut failed = false;
                         for (request, config) in fan_requests(&current, mode) {
                             if let Err(error) = transact(&socket, &request, Duration::from_secs(10))
                                 .and_then(|line| parse_status_response(&line))
                             {
                                 eprintln!("tray fan mode: {error}");
+                                failed = true;
                                 break;
                             }
                             *fan.lock().expect("tray fan state") = config;
                         }
+                        if failed {
+                            restore_known_state(&latest, &fan, &events);
+                        }
                     }
                     Command::Shutdown => break,
+                    Command::Ui(_) => {
+                        // UI lifecycle work is routed to the UI worker.
+                    }
                 }
             }
         });
+}
+
+/// Re-checks the menu after a failed command: the KSNI backend toggles check
+/// items on activation, so a rejected selection has to be undone with the
+/// last known daemon state or the tray keeps showing it as active.
+fn restore_known_state(latest: &Mutex<State>, fan: &Mutex<FanConfig>, events: &EventSender) {
+    let mut state = latest.lock().expect("tray latest state").clone();
+    // The fan mirror tracks every successful write, so it is at least as
+    // fresh as the last streamed snapshot.
+    state.fan_mode = FanMode::from_config(&fan.lock().expect("tray fan state").clone());
+    events.send(Event::State(state));
 }
 
 fn fan_requests(start: &FanConfig, mode: FanMode) -> Vec<(String, FanConfig)> {

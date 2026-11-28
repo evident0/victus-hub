@@ -57,3 +57,27 @@ fn ui_dbus_parameters_have_the_expected_signatures() {
     let action = ("tray-toggle", arguments.as_slice(), VariantDict::new(None)).to_variant();
     assert_eq!(action.type_().as_str(), "(sava{sv})");
 }
+
+#[test]
+fn failed_commands_restore_the_last_known_tray_state() {
+    let (event_tx, event_rx) = mpsc::channel();
+    let (_reader, wake) = UnixStream::pair().unwrap();
+    let events = EventSender::new(event_tx, Arc::new(wake));
+    let fan = Mutex::new(config_from_value(&serde_json::json!({"manual_preset": "max"})));
+    let latest = Mutex::new(State {
+        profile: Some(1),
+        fan_mode: FanMode::Smart,
+        fan_modes: vec!["auto".into(), "max".into()],
+    });
+
+    restore_known_state(&latest, &fan, &events);
+
+    match event_rx.recv().unwrap() {
+        Event::State(state) => {
+            assert_eq!(state.profile, Some(1));
+            assert_eq!(state.fan_mode, FanMode::Max);
+            assert_eq!(state.fan_modes, ["auto", "max"]);
+        }
+        Event::Quit => panic!("restore should emit a state event"),
+    }
+}

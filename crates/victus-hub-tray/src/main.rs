@@ -52,21 +52,51 @@ fn retain(source: glib::SourceId) {
     std::mem::forget(source);
 }
 
+/// Spawns the state, UI, and hardware workers and returns the channel ends
+/// the tray event loop needs: UI lifecycle commands, hardware commands, and
+/// worker events.
+fn start_workers(
+    socket: PathBuf,
+    stop: Arc<AtomicBool>,
+    wake: &Arc<UnixStream>,
+) -> (
+    mpsc::Sender<Command>,
+    mpsc::Sender<Command>,
+    mpsc::Receiver<Event>,
+) {
+    let (ui_tx, ui_rx) = mpsc::channel();
+    let (hardware_tx, hardware_rx) = mpsc::channel();
+    let (event_tx, event_rx) = mpsc::channel();
+    let fan = Arc::new(Mutex::new(FanConfig::default()));
+    let latest = Arc::new(Mutex::new(tray::State::default()));
+    let events = EventSender::new(event_tx, Arc::clone(wake));
+    worker::spawn_state_worker(
+        socket.clone(),
+        stop,
+        Arc::clone(&fan),
+        Arc::clone(&latest),
+        events.clone(),
+    );
+    worker::spawn_ui_worker(ui_rx, events.clone());
+    worker::spawn_hardware_worker(socket, hardware_rx, fan, latest, events);
+    (ui_tx, hardware_tx, event_rx)
+}
+
 fn run(socket: PathBuf) -> Result<(), String> {
     let (reader, wake) = wake_pair()?;
     let wake_reader = Rc::new(RefCell::new(Some(reader)));
     let stop = Arc::new(AtomicBool::new(false));
     let current = Rc::new(RefCell::new(None::<Resident>));
     let failure = Rc::new(RefCell::new(None::<String>));
-    let command_slot = Rc::new(RefCell::new(None::<mpsc::Sender<Command>>));
+    let hardware_slot = Rc::new(RefCell::new(None::<mpsc::Sender<Command>>));
     let app = gio::Application::new(Some(TRAY_APP_ID), gio::ApplicationFlags::empty());
 
     let stop_for_shutdown = Arc::clone(&stop);
-    let commands_for_shutdown = Rc::clone(&command_slot);
+    let hardware_for_shutdown = Rc::clone(&hardware_slot);
     app.connect_shutdown(move |_| {
         stop_for_shutdown.store(true, Ordering::Relaxed);
-        if let Some(commands) = commands_for_shutdown.borrow_mut().take() {
-            let _ = commands.send(Command::Shutdown);
+        if let Some(hardware) = hardware_for_shutdown.borrow_mut().take() {
+            let _ = hardware.send(Command::Shutdown);
         }
     });
 
@@ -85,18 +115,12 @@ fn run(socket: PathBuf) -> Result<(), String> {
                 return;
             }
         };
-        let (command_tx, command_rx) = mpsc::channel();
-        let (event_tx, event_rx) = mpsc::channel();
-        *command_slot.borrow_mut() = Some(command_tx.clone());
-        let fan = Arc::new(Mutex::new(FanConfig::default()));
-        let events = EventSender::new(event_tx, Arc::clone(&wake));
-        worker::spawn_state_worker(
+        let (ui_tx, hardware_tx, event_rx) = start_workers(
             socket.clone(),
             Arc::clone(&stop_for_activate),
-            Arc::clone(&fan),
-            events.clone(),
+            &wake,
         );
-        worker::spawn_command_worker(socket.clone(), command_rx, fan, events);
+        *hardware_slot.borrow_mut() = Some(hardware_tx.clone());
 
         let Some(mut reader) = wake_reader.borrow_mut().take() else {
             *failure_for_activate.borrow_mut() =
@@ -111,14 +135,16 @@ fn run(socket: PathBuf) -> Result<(), String> {
             let mut bytes = [0_u8; 256];
             while reader.read(&mut bytes).is_ok_and(|count| count > 0) {}
             for action in Tray::poll() {
-                let command = match action {
-                    tray::Action::Show => Command::Ui(UiCommand::Show),
-                    tray::Action::Toggle => Command::Ui(UiCommand::Toggle),
-                    tray::Action::Quit => Command::Ui(UiCommand::Quit),
-                    tray::Action::Profile(index) => Command::Profile(index),
-                    tray::Action::Fan(mode) => Command::Fan(mode),
+                // UI lifecycle stays on its own channel so Quit is never
+                // queued behind a profile or fan transition.
+                let sent = match action {
+                    tray::Action::Show => ui_tx.send(Command::Ui(UiCommand::Show)),
+                    tray::Action::Toggle => ui_tx.send(Command::Ui(UiCommand::Toggle)),
+                    tray::Action::Quit => ui_tx.send(Command::Ui(UiCommand::Quit)),
+                    tray::Action::Profile(index) => hardware_tx.send(Command::Profile(index)),
+                    tray::Action::Fan(mode) => hardware_tx.send(Command::Fan(mode)),
                 };
-                if command_tx.send(command).is_err() {
+                if sent.is_err() {
                     app_for_events.quit();
                     return ControlFlow::Break;
                 }
