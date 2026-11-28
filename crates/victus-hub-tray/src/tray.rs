@@ -1,16 +1,12 @@
 //! StatusNotifier menu owned by the lightweight session process.
 
-use std::io::Write;
-use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::mpsc;
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{
     MouseButton, MouseButtonState, NativeIcon, TrayIcon, TrayIconBuilder, TrayIconEvent,
 };
 use victus_core::FanMode;
-
-static ACTIONS: OnceLock<Mutex<Vec<Action>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -19,6 +15,13 @@ pub enum Action {
     Quit,
     Profile(i32),
     Fan(FanMode),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Action(Action),
+    State(State),
+    Quit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,18 +48,16 @@ pub struct Tray {
 }
 
 impl Tray {
-    pub fn install(wake: Arc<UnixStream>) -> Result<Self, String> {
-        let icon_wake = Arc::clone(&wake);
+    pub fn install(events: mpsc::Sender<Event>) -> Result<Self, String> {
+        let icon_events = events.clone();
         TrayIconEvent::set_event_handler(Some(move |event| {
             if activates(&event) {
-                push(Action::Show);
-                let _ = (&*icon_wake).write(&[1]);
+                let _ = icon_events.send(Event::Action(Action::Show));
             }
         }));
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             if let Some(action) = menu_action(event.id().as_ref()) {
-                push(action);
-                let _ = (&*wake).write(&[1]);
+                let _ = events.send(Event::Action(action));
             }
         }));
 
@@ -126,18 +127,6 @@ impl Tray {
             item.set_enabled(enabled);
         }
     }
-
-    pub fn poll() -> Vec<Action> {
-        std::mem::take(&mut *actions().lock().expect("tray actions"))
-    }
-}
-
-fn actions() -> &'static Mutex<Vec<Action>> {
-    ACTIONS.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn push(action: Action) {
-    actions().lock().expect("tray actions").push(action);
 }
 
 pub fn fan_mode_key(mode: FanMode) -> &'static str {

@@ -1,5 +1,6 @@
 //! Blocking socket and D-Bus work stays off the StatusNotifier main loop.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -7,15 +8,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use gio::glib::variant::ToVariant;
-use gio::glib::{self, VariantDict};
 use serde_json::Value;
 use victus_core::{
     FanConfig, FanMode, config_from_value, config_to_value, fan_mode_steps, parse_status_response,
     transact,
 };
+use zbus::blocking::{Connection, Proxy};
+use zbus::proxy::MethodFlags;
+use zbus::zvariant::OwnedValue;
 
-use crate::tray::State;
+use crate::tray::{Event, State};
 
 const UI_BUS_NAME: &str = "io.github.evident0.VictusHub";
 const UI_OBJECT_PATH: &str = "/io/github/evident0/VictusHub";
@@ -29,36 +31,22 @@ pub enum UiCommand {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
-    Ui(UiCommand),
+pub enum HardwareCommand {
     Profile(i32),
     Fan(FanMode),
     Shutdown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    State(State),
-    Quit,
-}
-
 #[derive(Clone)]
-pub struct EventSender {
-    tx: mpsc::Sender<Event>,
-    wake: Arc<UnixStream>,
-}
+pub struct EventSender(mpsc::Sender<Event>);
 
 impl EventSender {
-    pub fn new(tx: mpsc::Sender<Event>, wake: Arc<UnixStream>) -> Self {
-        Self { tx, wake }
+    pub fn new(tx: mpsc::Sender<Event>) -> Self {
+        Self(tx)
     }
 
     fn send(&self, event: Event) -> bool {
-        if self.tx.send(event).is_err() {
-            return false;
-        }
-        let _ = (&*self.wake).write(&[1]);
-        true
+        self.0.send(event).is_ok()
     }
 }
 
@@ -184,28 +172,18 @@ fn merge_state(value: &Value, previous: &State, config: &FanConfig) -> State {
 
 /// UI lifecycle commands run on their own thread so tray Quit and window
 /// activation are never queued behind long-running hardware writes.
-pub fn spawn_ui_worker(commands: mpsc::Receiver<Command>, events: EventSender) {
+pub fn spawn_ui_worker(commands: mpsc::Receiver<UiCommand>, bus: Connection, events: EventSender) {
     let _ = std::thread::Builder::new()
         .name("victus-tray-ui".into())
         .spawn(move || {
             while let Ok(command) = commands.recv() {
-                match command {
-                    Command::Ui(UiCommand::Quit) => {
-                        if let Err(error) = control_ui(UiCommand::Quit) {
-                            eprintln!("tray UI quit: {error}");
-                        }
-                        events.send(Event::Quit);
-                        break;
-                    }
-                    Command::Ui(command) => {
-                        if let Err(error) = control_ui(command) {
-                            eprintln!("tray UI activation: {error}");
-                        }
-                    }
-                    Command::Shutdown => break,
-                    Command::Profile(_) | Command::Fan(_) => {
-                        // Hardware work is routed to the hardware worker.
-                    }
+                let quit = command == UiCommand::Quit;
+                if let Err(error) = control_ui(&bus, command) {
+                    eprintln!("tray UI command: {error}");
+                }
+                if quit {
+                    events.send(Event::Quit);
+                    break;
                 }
             }
         });
@@ -213,7 +191,7 @@ pub fn spawn_ui_worker(commands: mpsc::Receiver<Command>, events: EventSender) {
 
 pub fn spawn_hardware_worker(
     socket: PathBuf,
-    commands: mpsc::Receiver<Command>,
+    commands: mpsc::Receiver<HardwareCommand>,
     fan: Arc<Mutex<FanConfig>>,
     latest: Arc<Mutex<State>>,
     events: EventSender,
@@ -223,7 +201,7 @@ pub fn spawn_hardware_worker(
         .spawn(move || {
             while let Ok(command) = commands.recv() {
                 match command {
-                    Command::Profile(index) => {
+                    HardwareCommand::Profile(index) => {
                         if let Err(error) = transact(
                             &socket,
                             &format!("set-profile\t{index}"),
@@ -235,7 +213,7 @@ pub fn spawn_hardware_worker(
                             restore_known_state(&latest, &fan, &events);
                         }
                     }
-                    Command::Fan(mode) => {
+                    HardwareCommand::Fan(mode) => {
                         let current = fan.lock().expect("tray fan state").clone();
                         let mut failed = false;
                         for (request, config) in fan_requests(&current, mode) {
@@ -252,10 +230,7 @@ pub fn spawn_hardware_worker(
                             restore_known_state(&latest, &fan, &events);
                         }
                     }
-                    Command::Shutdown => break,
-                    Command::Ui(_) => {
-                        // UI lifecycle work is routed to the UI worker.
-                    }
+                    HardwareCommand::Shutdown => break,
                 }
             }
         });
@@ -279,21 +254,19 @@ fn fan_requests(start: &FanConfig, mode: FanMode) -> Vec<(String, FanConfig)> {
         .collect()
 }
 
-fn control_ui(command: UiCommand) -> Result<(), String> {
-    let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
-        .map_err(|error| error.to_string())?;
+fn control_ui(bus: &Connection, command: UiCommand) -> Result<(), String> {
     match command {
-        UiCommand::Show => activate(&bus, gio::DBusCallFlags::NONE),
+        UiCommand::Show => activate(bus),
         UiCommand::Toggle => {
-            if name_has_owner(&bus)? {
-                activate_action(&bus, "tray-toggle")
+            if name_has_owner(bus)? {
+                activate_action(bus, "tray-toggle")
             } else {
-                activate(&bus, gio::DBusCallFlags::NONE)
+                activate(bus)
             }
         }
         UiCommand::Quit => {
-            if name_has_owner(&bus)? {
-                activate_action(&bus, "tray-quit")
+            if name_has_owner(bus)? {
+                activate_action(bus, "tray-quit")
             } else {
                 Ok(())
             }
@@ -301,60 +274,46 @@ fn control_ui(command: UiCommand) -> Result<(), String> {
     }
 }
 
-fn name_has_owner(bus: &gio::DBusConnection) -> Result<bool, String> {
-    let reply = bus
-        .call_sync(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "NameHasOwner",
-            Some(&(UI_BUS_NAME,).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            5_000,
-            None::<&gio::Cancellable>,
-        )
-        .map_err(|error| error.to_string())?;
-    reply
-        .get::<(bool,)>()
-        .map(|(owned,)| owned)
-        .ok_or_else(|| "Invalid NameHasOwner reply".to_owned())
-}
-
-fn activate(bus: &gio::DBusConnection, flags: gio::DBusCallFlags) -> Result<(), String> {
-    let parameters = (VariantDict::new(None),).to_variant();
-    call_ui(bus, "Activate", &parameters, flags)
-}
-
-fn activate_action(bus: &gio::DBusConnection, action: &str) -> Result<(), String> {
-    let arguments: [glib::Variant; 0] = [];
-    let parameters = (action, arguments.as_slice(), VariantDict::new(None)).to_variant();
-    call_ui(
+fn name_has_owner(bus: &Connection) -> Result<bool, String> {
+    Proxy::new(
         bus,
-        "ActivateAction",
-        &parameters,
-        gio::DBusCallFlags::NO_AUTO_START,
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
     )
+    .and_then(|proxy| proxy.call("NameHasOwner", &(UI_BUS_NAME,)))
+    .map_err(|error| error.to_string())
 }
 
-fn call_ui(
-    bus: &gio::DBusConnection,
+type Options = HashMap<String, OwnedValue>;
+
+fn activate(bus: &Connection) -> Result<(), String> {
+    call_ui(bus, "Activate", &(Options::new(),), false)
+}
+
+fn activate_action(bus: &Connection, action: &str) -> Result<(), String> {
+    let parameters = (action, Vec::<OwnedValue>::new(), Options::new());
+    call_ui(bus, "ActivateAction", &parameters, true)
+}
+
+fn call_ui<B>(
+    bus: &Connection,
     method: &str,
-    parameters: &glib::Variant,
-    flags: gio::DBusCallFlags,
-) -> Result<(), String> {
-    bus.call_sync(
-        Some(UI_BUS_NAME),
-        UI_OBJECT_PATH,
-        UI_INTERFACE,
-        method,
-        Some(parameters),
-        None,
-        flags,
-        10_000,
-        None::<&gio::Cancellable>,
-    )
-    .map(|_| ())
+    parameters: &B,
+    no_auto_start: bool,
+) -> Result<(), String>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    let proxy = Proxy::new(bus, UI_BUS_NAME, UI_OBJECT_PATH, UI_INTERFACE)
+        .map_err(|error| error.to_string())?;
+    if no_auto_start {
+        proxy
+            .call_with_flags::<_, _, ()>(method, MethodFlags::NoAutoStart.into(), parameters)
+            .map(|_| ())
+    } else {
+        proxy.call::<_, _, ()>(method, parameters)
+    }
     .map_err(|error| error.to_string())
 }
 
