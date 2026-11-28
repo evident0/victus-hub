@@ -20,6 +20,7 @@ mod maintenance;
 mod readings;
 mod session;
 mod shell;
+mod tray_launch;
 mod view;
 mod wiring;
 

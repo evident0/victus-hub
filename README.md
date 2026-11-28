@@ -161,7 +161,9 @@ victus-hub
 ```
 
 The installer also sets up `victus-hub-tray`, a lightweight per-user tray
-process that starts at login through XDG autostart. The tray launches or
+process that starts at login through XDG autostart. Starting the UI from the
+app menu, a terminal, or D-Bus also starts the tray when the session has
+none, so the tray is always available either way. The tray launches or
 reveals the on-demand GTK UI over D-Bus. Closing the UI window exits only the
 UI process; the tray remains available. Choosing **Quit** in the tray closes
 both the UI and the tray. The `victus-hubd` system service continues running

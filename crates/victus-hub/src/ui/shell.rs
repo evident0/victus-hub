@@ -32,6 +32,11 @@ pub fn start(model: Model, own_bus: bool) -> Result<(), String> {
     if !have_display() {
         return Ok(());
     }
+    // Launching the UI from the app menu, a terminal, or D-Bus activation
+    // guarantees a tray; the tray stays independent of the UI afterwards.
+    if own_bus {
+        super::tray_launch::ensure_tray();
+    }
     let _fonts = prepare_fonts();
     let (reader, wake) = UnixStream::pair().map_err(|error| error.to_string())?;
     reader.set_nonblocking(true).map_err(|error| error.to_string())?;
