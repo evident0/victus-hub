@@ -347,7 +347,8 @@ pub(super) fn build_ui(
             let weak = weak.clone();
             surface.connect_state_notify(move |surface| {
                 if let Some(session) = weak.upgrade() {
-                    session.visible.store(session.window.is_visible() && !surface.state().contains(gtk4::gdk::ToplevelState::MINIMIZED), Ordering::Relaxed);
+                    let minimized = surface.state().contains(gtk4::gdk::ToplevelState::MINIMIZED);
+                    session.visible.store(window_shown(session.window.is_visible(), minimized), Ordering::Relaxed);
                     notify_sensors(&session);
                     arm_tick(&session);
                 }
@@ -418,8 +419,24 @@ pub(super) fn quit(session: &Session) {
     }
 }
 
+pub(super) fn window_shown(visible: bool, minimized: bool) -> bool {
+    visible && !minimized
+}
+
+fn current_window_shown(window: &gtk4::ApplicationWindow) -> bool {
+    let minimized = window
+        .surface()
+        .and_downcast::<gtk4::gdk::Toplevel>()
+        .is_some_and(|surface| surface.state().contains(gtk4::gdk::ToplevelState::MINIMIZED));
+    window_shown(window.is_visible(), minimized)
+}
+
 pub(super) fn toggle(session: &Session) {
-    if session.visible.load(Ordering::Relaxed) {
+    // Minimization is controlled by the window manager, so the cached flag can
+    // be stale when the tray action arrives. Query the actual surface first.
+    let shown = current_window_shown(&session.window);
+    session.visible.store(shown, Ordering::Relaxed);
+    if shown {
         session.charts.hide_all();
         session.window.set_visible(false);
         session.visible.store(false, Ordering::Relaxed);

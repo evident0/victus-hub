@@ -21,6 +21,14 @@ use super::*;
 use crate::Model;
 
 #[test]
+fn tray_toggle_treats_a_minimized_window_as_hidden() {
+    assert!(window_shown(true, false));
+    assert!(!window_shown(true, true));
+    assert!(!window_shown(false, false));
+    assert!(!window_shown(false, true));
+}
+
+#[test]
 #[ignore = "requires a GTK display; run under Xvfb"]
 fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
     gtk4::init().unwrap();
