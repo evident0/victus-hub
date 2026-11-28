@@ -21,7 +21,7 @@ if [ "$#" -ne 0 ]; then
 	exit 2
 fi
 
-# install.sh prints this before cloning and sets VICTUS_HUB_BANNER_SHOWN.
+# install.sh prints this before downloading and sets VICTUS_HUB_BANNER_SHOWN.
 if [ "${VICTUS_HUB_BANNER_SHOWN:-}" != 1 ]; then
 	printf '\033[1;36m'
 	printf '%s\n' \

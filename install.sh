@@ -2,10 +2,10 @@
 # One-shot Victus Hub installer — fetch + run with:
 #   curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/install.sh | sudo bash
 #
-# Keeps a source checkout; the app and DKMS sources are installed separately.
+# Keeps the release source tree; the app and DKMS sources are installed separately.
 set -euo pipefail
 
-REPO_URL="https://github.com/evident0/victus-hub.git"
+RELEASE_API_URL="https://api.github.com/repos/evident0/victus-hub/releases/latest"
 INSTALL_DIR="/opt/victus-hub"
 
 # printf, not a heredoc: this file is executed as `curl | bash`, and a
@@ -19,14 +19,19 @@ printf '%s\n' \
 	'   \_/  |___\____| |_|  \___/|____/  |_| |_|\___/|____/ '
 printf '\033[0m\n'
 
-echo '==> Cloning victus-hub...'
-if ! command -v git >/dev/null 2>&1; then
-	printf 'Missing git. Install it yourself and rerun:\n  Ubuntu/Mint: sudo apt install git\n  Arch: sudo pacman -S git\n  Fedora: sudo dnf install git\n' >&2
-	exit 1
-fi
+echo '==> Downloading the latest victus-hub release source...'
+for tool in curl python3 tar; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		printf 'Missing %s. Install it yourself and rerun the installer.\n' "$tool" >&2
+		exit 1
+	fi
+done
 STAGING=$(mktemp -d /opt/victus-hub-download.XXXXXXXX)
 trap 'rm -rf "$STAGING"' EXIT
-git clone --depth 1 "$REPO_URL" "$STAGING/source"
+RELEASE_URL=$(curl -fsSL "$RELEASE_API_URL" | python3 -c 'import json, sys; print(json.load(sys.stdin)["tarball_url"])')
+curl -fsSL "$RELEASE_URL" -o "$STAGING/source.tar.gz"
+mkdir "$STAGING/source"
+tar -xzf "$STAGING/source.tar.gz" --strip-components=1 -C "$STAGING/source"
 # Check requirements before replacing a legacy editable checkout.
 source "$STAGING/source/scripts/preflight.sh"
 preflight 0

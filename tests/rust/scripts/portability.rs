@@ -43,6 +43,15 @@ fn ui_test_rejects_arguments_without_launching() {
 }
 
 #[test]
+fn one_shot_installer_uses_latest_release_source() {
+    let install = fs::read_to_string(repo_root().join("install.sh")).unwrap();
+    assert!(install.contains("https://api.github.com/repos/evident0/victus-hub/releases/latest"));
+    assert!(install.contains("json.load(sys.stdin)[\"tarball_url\"]"));
+    assert!(install.contains("tar -xzf \"$STAGING/source.tar.gz\" --strip-components=1"));
+    assert!(!install.contains("git clone"));
+}
+
+#[test]
 fn install_pins_quiet_debug_level_and_the_service_does_not() {
     let root = repo_root();
     let install = fs::read_to_string(root.join("scripts/install")).unwrap();

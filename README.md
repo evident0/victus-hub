@@ -146,7 +146,8 @@ the standard installer in a terminal:
 curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/install.sh | sudo bash
 ```
 
-The installer stops the open UI and tray and installs current master. When the
+The installer stops the open UI and tray and installs the source archive from
+the latest GitHub release. When the
 `hp-wmi` and `hp-kbd-rgb` sources match the DKMS modules already installed
 for this kernel, and those builds are the ones currently loaded, the
 installer leaves the modules in place. It still replaces the program and
