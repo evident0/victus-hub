@@ -2,8 +2,8 @@
 # Install (or reinstall) all Victus Hub components:
 #   1. custom hp-wmi (includes MUX), hp-kbd-rgb, ryzenadj (AMD only)
 #   2. victus-hubd daemon         (release binary + systemd service)
-#   3. victus-hub program         (GTK 4 binary, same install as daemon)
-#   4. .desktop entry + icon     (app-menu integration)
+#   3. victus-hub + tray programs (release binaries, same install as daemon)
+#   4. desktop entries + icon     (app-menu + per-user session autostart)
 set -euo pipefail
 
 APP_ONLY=0
@@ -45,7 +45,7 @@ source "$ROOT_DIR/scripts/preflight.sh"
 preflight "$APP_ONLY"
 [ "$CHECK_ONLY" -eq 0 ] || exit 0
 
-# Quit the tray app before replacing its environment, service, or drivers.
+# Quit the UI and tray before replacing their environment, service, or drivers.
 python3 "$ROOT_DIR/scripts/stop-gui"
 
 SERVICE_NAME=victus-hubd.service
@@ -58,6 +58,8 @@ ICON_SRC="$ROOT_DIR/crates/victus-hub/assets/icons/logoV.png"
 ICON_DST="/usr/share/icons/hicolor/1024x1024/apps/victus-hub.png"
 DESKTOP_DST="/usr/share/applications/victus-hub.desktop"
 DBUS_SERVICE_DST="/usr/share/dbus-1/services/io.github.evident0.VictusHub.service"
+TRAY_AUTOSTART_SRC="$ROOT_DIR/data/victus-hub-tray.desktop"
+TRAY_AUTOSTART_DST="/etc/xdg/autostart/victus-hub-tray.desktop"
 
 if [ "$(id -u)" -eq 0 ]; then
 	SUDO=()
@@ -113,7 +115,7 @@ fi
 # ── 2. Root-owned application install ──
 # Build before creating a release directory. A failed build leaves the
 # previous current symlink in place and does not restart the service.
-printf '\033[1;34m── Building victus-hubd daemon + victus-hub program ──\033[0m\n'
+printf '\033[1;34m── Building victus-hubd daemon + victus-hub UI + victus-hub-tray ──\033[0m\n'
 cd "$ROOT_DIR"
 BUILD_DIR=$(mktemp -d /tmp/victus-hub-build.XXXXXXXX)
 trap 'rm -rf -- "$BUILD_DIR"' EXIT
@@ -148,6 +150,7 @@ cleanup_install() {
 trap cleanup_install EXIT
 "${SUDO[@]}" install -d -m755 "$NEW_ENV/bin"
 "${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hub" "$NEW_ENV/bin/victus-hub"
+"${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hub-tray" "$NEW_ENV/bin/victus-hub-tray"
 "${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hubd" "$NEW_ENV/bin/victus-hubd"
 "${SUDO[@]}" chown -R root:root "$NEW_ENV"
 "${SUDO[@]}" chmod -R go-w "$NEW_ENV"
@@ -194,8 +197,10 @@ fi
 
 prune_old_releases
 
-# ── 3. Desktop entry + icon ──
-printf '\033[1;34m── Installing desktop entry ──\033[0m\n'
+# ── 3. Desktop entries + icon ──
+printf '\033[1;34m── Installing desktop entries + tray autostart ──\033[0m\n'
+printf 'Installing per-user tray autostart entry to %s\n' "$TRAY_AUTOSTART_DST"
+"${SUDO[@]}" install -Dm644 "$TRAY_AUTOSTART_SRC" "$TRAY_AUTOSTART_DST"
 if [ -f "$ICON_SRC" ]; then
 	# Install the program's own icon (logoV) at standard hicolor sizes so the
 	# .desktop Icon=victus-hub resolves crisply at every DPI/menu size.
@@ -262,6 +267,7 @@ else
 fi
 printf '  • Daemon:        %s (running)\n' "$SERVICE_NAME"
 printf '  • Program:       victus-hub   (app menu or: victus-hub)\n'
+printf '  • Tray:          victus-hub-tray (starts in each user session at login)\n'
 if [ "$APP_ONLY" -eq 0 ]; then
 	# Module installers run in subprocesses; recheck enrollment for the final summary.
 	# shellcheck source=secure-boot.sh

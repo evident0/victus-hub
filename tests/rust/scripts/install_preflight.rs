@@ -884,7 +884,7 @@ if manifest is None:
     sys.exit('cargo stub expected --manifest-path')
 release = (target if target is not None else manifest.parent / 'target') / 'release'
 release.mkdir(parents=True, exist_ok=True)
-for name in ('victus-hub', 'victus-hubd'):
+for name in ('victus-hub', 'victus-hub-tray', 'victus-hubd'):
     binary = release / name
     binary.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_LOG"\nexit 0\n')
     binary.chmod(0o755)
@@ -913,7 +913,7 @@ impl App {
         fs::write(scripts.join("kmod-prompts.sh"), "").unwrap();
         fs::write(scripts.join("preflight.sh"), "preflight() { return \"${TEST_PREFLIGHT_EXIT:-0}\"; }\n").unwrap();
         fs::create_dir_all(root.join("data")).unwrap();
-        for name in ["victus-hubd.service", "victus-hub-sleep"] {
+        for name in ["victus-hubd.service", "victus-hub-sleep", "victus-hub-tray.desktop"] {
             fs::copy(repo_root().join("data").join(name), root.join("data").join(name)).unwrap();
         }
         let log = root.join("log");
@@ -995,6 +995,7 @@ fn success_installs_isolated_service_and_launcher() {
     let app = harness.root.join("opt/victus-hub-app");
     assert!(app.join("current/bin/victus-hubd").is_file());
     assert!(app.join("current/bin/victus-hub").is_file());
+    assert!(app.join("current/bin/victus-hub-tray").is_file());
     let log = fs::read_to_string(&harness.log).unwrap();
     assert!(log.contains("cargo build --locked --release"), "{log}");
     assert!(log.contains("--manifest-path"), "{log}");
@@ -1024,6 +1025,15 @@ fn success_installs_isolated_service_and_launcher() {
         assert!(!text.contains("QT_QPA_PLATFORM"), "{path}: {text}");
         assert!(!text.contains("GDK_BACKEND"), "{path}: {text}");
     }
+    let autostart = fs::read_to_string(harness.root.join("etc/xdg/autostart/victus-hub-tray.desktop")).unwrap();
+    for expected in [
+        "Exec=/opt/victus-hub-app/current/bin/victus-hub-tray",
+        "Icon=victus-hub",
+        "Terminal=false",
+        "NoDisplay=true",
+    ] {
+        assert!(autostart.contains(expected), "{expected}: {autostart}");
+    }
 }
 
 #[test]
@@ -1049,7 +1059,7 @@ for arg in "$@"; do
   prev=$arg
 done
 mkdir -p "$target/release"
-for name in victus-hub victus-hubd; do
+for name in victus-hub victus-hub-tray victus-hubd; do
   printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_LOG"' 'exit 0' > "$target/release/$name"
   chmod 755 "$target/release/$name"
 done

@@ -13,17 +13,15 @@ use std::time::{Duration, Instant};
 use gtk4::gio::ApplicationFlags;
 use gtk4::glib::{self, ControlFlow, Propagation};
 use gtk4::prelude::*;
-use victus_core::{effect_is_animated, parse_status_response, transact, FanMode};
+use victus_core::{effect_is_animated, parse_status_response, transact};
 
 use super::actions::{show_page, sync_controls};
 use super::controls;
 use super::graph;
 use super::host::{notify_sensors, spawn_sensor_thread, spawn_state_stream};
 use super::keyboard;
-use super::labels::fan_mode_key;
 use super::pages;
 use super::session::{EventSender, SensorUpdate, Session};
-use super::tray;
 use super::view::{deliver_events, on_tick};
 use super::wiring::{wire_draws, wire_sensors, wire_settings};
 use crate::{connects_to_socket, Model};
@@ -64,6 +62,25 @@ pub fn start(model: Model, own_bus: bool) -> Result<(), String> {
     let stop_for_activate = Arc::clone(&stop);
     let graphs_for_activate = Arc::clone(&graph_keys);
     let current = Rc::new(RefCell::new(Weak::<Session>::new()));
+    let toggle_action = gtk4::gio::SimpleAction::new("tray-toggle", None);
+    let current_for_toggle = Rc::clone(&current);
+    toggle_action.connect_activate(move |_, _| {
+        if let Some(session) = current_for_toggle.borrow().upgrade() {
+            toggle(&session);
+        }
+    });
+    app.add_action(&toggle_action);
+    let quit_action = gtk4::gio::SimpleAction::new("tray-quit", None);
+    let current_for_quit = Rc::clone(&current);
+    let app_for_quit = app.clone();
+    quit_action.connect_activate(move |_, _| {
+        if let Some(session) = current_for_quit.borrow().upgrade() {
+            quit(&session);
+        } else {
+            app_for_quit.quit();
+        }
+    });
+    app.add_action(&quit_action);
     app.connect_activate(move |app| {
         if let Some(session) = current.borrow().upgrade() {
             reveal(&session);
@@ -225,7 +242,8 @@ pub(super) fn build_ui(
     window.set_decorated(true);
     window.set_default_size(460, 690);
     window.set_size_request(420, 690);
-    window.set_hide_on_close(true);
+    // The lightweight tray stays resident; closing the window exits this UI process.
+    window.set_hide_on_close(false);
     window.add_css_class("victus");
     let accent = gtk4::CssProvider::new();
     install_css(&window, &accent);
@@ -268,14 +286,12 @@ pub(super) fn build_ui(
         state_instance: RefCell::new(String::new()),
         state_revision: Cell::new(0),
         accent_profile: Cell::new(None),
-        wake: Arc::clone(wake),
         sensor_signal: Arc::clone(sensor_signal),
         stats: RefCell::new(HashMap::new()),
         log: RefCell::new(VecDeque::new()),
         sensor_rows: RefCell::new(rows),
         extra_sig: RefCell::new(String::new()),
         charts: graph::Charts::new(Arc::clone(graph_keys), Arc::clone(sensor_signal)),
-        tray: RefCell::new(None),
         sensor_menu: RefCell::new(None),
         preview_at: Cell::new(Instant::now() + Duration::from_secs(1)),
         preview_step: Cell::new(graph::preview_origin()),
@@ -289,13 +305,11 @@ pub(super) fn build_ui(
     show_page(&session, 0);
     let weak = Rc::downgrade(&session);
     session.window.connect_close_request(move |window| {
-        let Some(session) = weak.upgrade() else { return Propagation::Proceed };
-        if window.hides_on_close() {
-            session.charts.hide_all();
-            session.visible.store(false, Ordering::Relaxed);
-            notify_sensors(&session);
-        } else {
-            session.stop.store(true, Ordering::Relaxed);
+        if let Some(session) = weak.upgrade() {
+            cleanup(&session);
+            if let Some(app) = window.application() {
+                app.quit();
+            }
         }
         Propagation::Proceed
     });
@@ -313,7 +327,6 @@ pub(super) fn build_ui(
         }));
     }
     spawn_state_stream(&session);
-    install_tray(&session);
     let weak = Rc::downgrade(&session);
     session.window.connect_realize(move |window| {
         if let Some(surface) = window.surface().and_downcast::<gtk4::gdk::Toplevel>() {
@@ -329,19 +342,6 @@ pub(super) fn build_ui(
     });
     session.window.present();
     session
-}
-
-pub(super) fn install_tray(session: &Rc<Session>) {
-    let (profile, fan_mode, modes) = {
-        let model = session.model.borrow();
-        let mode = fan_mode_key(FanMode::from_config(&model.state.fan)).to_owned();
-        let modes = pages::fan_pairs(&model.host.fan_modes).into_iter().map(|(key, label, _)| (key.to_owned(), label.to_owned())).collect::<Vec<_>>();
-        (model.profile, mode, modes)
-    };
-    match tray::Tray::install(profile, &fan_mode, &modes, Arc::clone(&session.wake)) {
-        Ok(icon) => *session.tray.borrow_mut() = Some(icon),
-        Err(error) => eprintln!("tray icon: {error}"),
-    }
 }
 
 #[allow(clippy::forget_non_drop)]
@@ -380,20 +380,35 @@ pub(super) fn on_draw(session: &Rc<Session>, area: &gtk4::DrawingArea, draw: imp
     });
 }
 
-pub(super) fn quit(session: &Session) {
-    session.stop.store(true, Ordering::Relaxed);
+fn cleanup(session: &Session) {
+    if session.stop.swap(true, Ordering::Relaxed) {
+        return;
+    }
     session.visible.store(false, Ordering::Relaxed);
     notify_sensors(session);
     if let Some(id) = session.timer.borrow_mut().take() { id.remove(); }
     session.charts.close_all();
-    session.tray.borrow_mut().take();
     // GTK 4.14's ListBox disposal only understands rows, not an attached
     // popover. Detach it before closing the window to avoid a removal loop.
     if let Some(menu) = session.sensor_menu.borrow_mut().take() { menu.unparent(); }
-    session.window.set_hide_on_close(false);
+}
+
+pub(super) fn quit(session: &Session) {
+    cleanup(session);
     session.window.close();
     if let Some(app) = session.window.application() {
         app.quit();
+    }
+}
+
+pub(super) fn toggle(session: &Session) {
+    if session.visible.load(Ordering::Relaxed) {
+        session.charts.hide_all();
+        session.window.set_visible(false);
+        session.visible.store(false, Ordering::Relaxed);
+        notify_sensors(session);
+    } else {
+        reveal(session);
     }
 }
 

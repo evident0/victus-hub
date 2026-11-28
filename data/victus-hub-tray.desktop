@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Victus Hub Tray
+Comment=Victus Hub session tray
+Exec=/opt/victus-hub-app/current/bin/victus-hub-tray
+Icon=victus-hub
+Terminal=false
+NoDisplay=true

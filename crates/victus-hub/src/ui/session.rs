@@ -14,7 +14,6 @@ use victus_core::{PowerPolicy, SensorSnapshot};
 use super::graph;
 use super::maintenance::Release;
 use super::pages::{self, SensorRow};
-use super::tray;
 use crate::Model;
 
 pub(super) struct Running {
@@ -95,14 +94,12 @@ pub(super) struct Session {
     pub(super) state_instance: RefCell<String>,
     pub(super) state_revision: Cell<u64>,
     pub(super) accent_profile: Cell<Option<i32>>,
-    pub(super) wake: Arc<UnixStream>,
     pub(super) sensor_signal: Arc<(Mutex<u64>, Condvar)>,
     pub(super) stats: RefCell<HashMap<String, Running>>,
     pub(super) log: RefCell<VecDeque<String>>,
     pub(super) sensor_rows: RefCell<Vec<SensorRow>>,
     pub(super) extra_sig: RefCell<String>,
     pub(super) charts: Rc<graph::Charts>,
-    pub(super) tray: RefCell<Option<tray::Tray>>,
     pub(super) sensor_menu: RefCell<Option<gtk4::Popover>>,
     pub(super) preview_at: Cell<Instant>,
     pub(super) preview_step: Cell<u64>,

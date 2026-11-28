@@ -12,7 +12,6 @@ use gtk4::prelude::*;
 use victus_core::FanMode;
 
 use super::actions::*;
-use super::host::*;
 use super::maintenance::Release;
 use super::session::*;
 use super::shell::*;
@@ -39,6 +38,11 @@ fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
         &Arc::new((Mutex::new(0), Condvar::new())),
     );
     verify_page_parity(&session);
+    assert!(!session.window.hides_on_close(), "closing the window exits the on-demand UI process");
+    toggle(&session);
+    assert!(!session.visible.load(std::sync::atomic::Ordering::Relaxed));
+    toggle(&session);
+    assert!(session.visible.load(std::sync::atomic::Ordering::Relaxed));
 
     session.built.home.curve.emit_clicked();
     assert_eq!(model.borrow().page, 2);

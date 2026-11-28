@@ -48,6 +48,7 @@ SOCKET_RUNTIME_DIR="/run/victus-hubd"
 STATE_DIR="/var/lib/victus-hubd"
 DESKTOP_DST="/usr/share/applications/victus-hub.desktop"
 DBUS_SERVICE_DST="/usr/share/dbus-1/services/io.github.evident0.VictusHub.service"
+TRAY_AUTOSTART_DST="/etc/xdg/autostart/victus-hub-tray.desktop"
 HP_WMI_KMOD_UNINSTALL="$ROOT_DIR/kernel/hp-wmi/scripts/uninstall"
 KBD_RGB_KMOD_UNINSTALL="$ROOT_DIR/kernel/hp-kbd-rgb/scripts/uninstall"
 RYZENADJ_UNINSTALL="$ROOT_DIR/scripts/ryzenadj-uninstall"
@@ -58,7 +59,7 @@ else
 	SUDO=(sudo)
 fi
 
-# Quit the tray app before removing its launcher, environment, or service.
+# Quit the UI and tray before removing their launchers, environment, or service.
 "${SUDO[@]}" python3 "$ROOT_DIR/scripts/stop-gui"
 
 if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
@@ -93,7 +94,7 @@ pip_uninstall() (
 
 # ── 1. Desktop entries + icons ──
 printf '\033[1;34m── Removing desktop entries + icon ──\033[0m\n'
-remove_path "$DBUS_SERVICE_DST"
+remove_path "$DBUS_SERVICE_DST" "$TRAY_AUTOSTART_DST"
 if [ -f "$DESKTOP_DST" ]; then
 	printf 'Removing %s\n' "$DESKTOP_DST"
 	"${SUDO[@]}" rm -f "$DESKTOP_DST"

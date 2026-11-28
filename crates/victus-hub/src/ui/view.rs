@@ -10,14 +10,13 @@ use victus_core::{
 };
 
 use super::actions::{
-    apply_fan_mode, commit, control_result, frequency_note, power_form, refresh_power_actions, select_profile,
-    show_status, take_due,
+    commit, control_result, frequency_note, power_form, refresh_power_actions, show_status, take_due,
 };
 use super::graph;
-use super::host::{notify_sensors, refresh_frequency};
+use super::host::refresh_frequency;
 use super::keyboard::{ignores_color, needs_color2, sync_color_entries};
 use super::labels::{
-    accent_hex, accent_rgb, curve_points, fan_description, fan_mode_from_key, fan_mode_key,
+    accent_hex, accent_rgb, curve_points, fan_description, fan_mode_key,
     light_subtitle, mark_key, mode_name, power_subtitle, program_frequency_slider, program_power_slider,
 };
 use super::maintenance::{show_diagnostics, show_release};
@@ -28,8 +27,7 @@ use super::readings::{
     rpm_text, sample_value, temp_text,
 };
 use super::session::{BackgroundEvent, Running, SensorUpdate, Session};
-use super::shell::{arm_tick, quit, reveal};
-use super::tray;
+use super::shell::arm_tick;
 use super::widgets;
 use crate::{lighting_request, power_status_line};
 
@@ -75,28 +73,6 @@ pub(super) fn on_tick(session: &Session) {
         let step = session.preview_step.get();
         session.charts.preview(step);
         session.preview_step.set(step.saturating_add(1));
-    }
-    for action in tray::Tray::poll() {
-        match action {
-            tray::Action::Show => reveal(session),
-            tray::Action::Toggle => {
-                if session.visible.load(Ordering::Relaxed) {
-                    session.charts.hide_all();
-                    session.window.set_visible(false);
-                    session.visible.store(false, Ordering::Relaxed);
-                    notify_sensors(session);
-                } else {
-                    reveal(session);
-                }
-            }
-            tray::Action::Quit => quit(session),
-            tray::Action::Profile(index) => select_profile(session, index),
-            tray::Action::Fan(key) => {
-                if let Some(mode) = fan_mode_from_key(&key) {
-                    apply_fan_mode(session, mode);
-                }
-            }
-        }
     }
     show_status(session);
 }
@@ -251,9 +227,6 @@ pub(super) fn refresh_view(session: &Session) {
     session.built.power.head_status.set_text(&power_head(&model.snapshot));
     let mux_index = model.host.mux.iter().position(|choice| choice.index == model.host.mux_index);
     drop(model);
-    if let Some(icon) = session.tray.borrow().as_ref() {
-        icon.sync(profile, fan_mode_key(mode));
-    }
     widgets::mark(&session.built.home.profile_buttons, usize::try_from(profile.clamp(0, 2)).ok());
     mark_key(&session.built.home.fan_buttons, &session.built.home.fan_keys, fan_mode_key(mode));
     mark_key(&session.built.fans.mode_buttons, &session.built.fans.mode_keys, fan_mode_key(mode));

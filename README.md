@@ -144,7 +144,7 @@ terminal:
 curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/install.sh | sudo bash
 ```
 
-The installer stops the open app and installs current master. When the
+The installer stops the open UI and tray and installs current master. When the
 `hp-wmi` and `hp-kbd-rgb` sources match the DKMS modules already installed
 for this kernel, and those builds are the ones currently loaded, the
 installer leaves the modules in place. It still replaces the program and
@@ -159,6 +159,13 @@ From the application menu (look for "Victus Hub"), or:
 ```
 victus-hub
 ```
+
+The installer also sets up `victus-hub-tray`, a lightweight per-user tray
+process that starts at login through XDG autostart. The tray launches or
+reveals the on-demand GTK UI over D-Bus. Closing the UI window exits only the
+UI process; the tray remains available. Choosing **Quit** in the tray closes
+both the UI and the tray. The `victus-hubd` system service continues running
+independently, whether the UI and tray are open or closed.
 
 ## Logging/Debugging
 
@@ -224,11 +231,17 @@ alternate power, fan, lighting, and hardware configurations.
 
 ## Project Structure
 
+The workspace produces three application binaries: the GTK UI, the per-user
+tray, and the root daemon.
+
 - **`crates/victus-hub/`** — the GTK GUI. The user runs this unprivileged. It
   sends desired state (fan curves, lighting, power policy) to the daemon
   over a Unix socket. Sensor display and the keyboard preview stay in the UI.
   Fonts and icons live in `assets/` and are compiled into the binary. The
   installer also copies `assets/icons/logoV.png`.
+- **`crates/victus-hub-tray/`** — the lightweight per-user tray binary. It
+  starts at login, owns the tray D-Bus name, and launches or reveals the GTK
+  UI on demand without running as root.
 - **`crates/victus-hubd/`** — the root daemon. Runs as a systemd service
   (`victus-hubd.service`), listens on `/run/victus-hubd/victus-hub.sock`,
   owns the control loops, and persists last policy under

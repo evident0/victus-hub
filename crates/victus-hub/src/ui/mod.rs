@@ -9,7 +9,6 @@
 pub mod graph;
 pub mod pages;
 pub mod paint;
-pub mod tray;
 pub mod widgets;
 mod actions;
 mod controls;

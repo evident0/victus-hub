@@ -166,6 +166,29 @@ fn all_icon_sizes_removed_before_cache_refresh() {
 }
 
 #[test]
+fn tray_binary_and_autostart_entry_are_removed() {
+    let harness = Uninstall::new("tray");
+    let script = harness.script(
+        "scripts/uninstall",
+        &["/usr/local", "/usr/lib", "/usr/share", "/etc/", "/opt/", "/var/", "/run/"],
+    );
+    harness.command("systemctl", "exit 1");
+    harness.command("python3", "exit 0");
+    let autostart = harness.root.join("etc/xdg/autostart/victus-hub-tray.desktop");
+    fs::create_dir_all(autostart.parent().unwrap()).unwrap();
+    fs::write(&autostart, "").unwrap();
+    let tray = harness.root.join("opt/victus-hub-app/current/bin/victus-hub-tray");
+    fs::create_dir_all(tray.parent().unwrap()).unwrap();
+    fs::write(&tray, "").unwrap();
+
+    let result = harness.run(&script, &["--app-only"]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(!autostart.exists());
+    assert!(!tray.exists());
+    let _ = fs::remove_dir_all(&harness.root);
+}
+
+#[test]
 fn legacy_modules_and_overrides_refresh_each_affected_kernel() {
     let harness = Uninstall::new("legacy");
     let script = harness.script(

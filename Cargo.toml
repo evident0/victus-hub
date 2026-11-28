@@ -5,6 +5,7 @@ members = [
     "crates/victus-hw",
     "crates/victus-hubd",
     "crates/victus-hub",
+    "crates/victus-hub-tray",
 ]
 
 [workspace.package]

@@ -66,7 +66,7 @@ pub fn lighting_request(settings: &LightingSettings) -> String {
 
 pub fn update_shell() -> String {
     format!(
-        "set -o pipefail; {GITHUB_INSTALL_COMMAND}; status=$?; if [ -x /usr/local/bin/victus-hub ]; then setsid env VICTUS_HUB_DEBUG_LEVEL=0 /usr/local/bin/victus-hub </dev/null >/dev/null 2>&1 & fi; printf '\\nUpdate finished (exit %s). You can close this window.\\n' \"$status\"; sleep infinity"
+        "set -o pipefail; {GITHUB_INSTALL_COMMAND}; status=$?; if [ -x /opt/victus-hub-app/current/bin/victus-hub-tray ]; then setsid /opt/victus-hub-app/current/bin/victus-hub-tray </dev/null >/dev/null 2>&1 & fi; if [ -x /usr/local/bin/victus-hub ]; then setsid env VICTUS_HUB_DEBUG_LEVEL=0 /usr/local/bin/victus-hub </dev/null >/dev/null 2>&1 & fi; printf '\\nUpdate finished (exit %s). You can close this window.\\n' \"$status\"; sleep infinity"
     )
 }
 

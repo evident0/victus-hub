@@ -1,0 +1,33 @@
+[package]
+name = "victus-hub-tray"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Lightweight session tray service for Victus Hub"
+
+[[bin]]
+name = "victus-hub-tray"
+path = "src/main.rs"
+
+[dependencies]
+victus-core = { path = "../victus-core" }
+gio = "0.21"
+serde_json.workspace = true
+tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+module_name_repetitions = "allow"
+doc_markdown = "allow"
+too_many_lines = "allow"

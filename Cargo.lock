@@ -1500,9 +1500,18 @@ dependencies = [
  "libadwaita",
  "pangocairo",
  "serde_json",
- "tray-icon",
  "victus-core",
  "victus-hw",
+]
+
+[[package]]
+name = "victus-hub-tray"
+version = "2.0.0"
+dependencies = [
+ "gio",
+ "serde_json",
+ "tray-icon",
+ "victus-core",
 ]
 
 [[package]]
