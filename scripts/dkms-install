@@ -3,6 +3,7 @@
 set -euo pipefail
 ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 KERNEL_RELEASE=$(uname -r)
+HP_WMI_MODPROBE_CONF="/etc/modprobe.d/victus-hub-hp-wmi.conf"
 if [ "$(id -u)" -eq 0 ]; then SUDO=(); else SUDO=(sudo); fi
 source "$ROOT_DIR/scripts/secure-boot.sh"
 secure_boot_prepare
@@ -145,6 +146,16 @@ CONF
 			fi
 		fi
 	fi
+	if [ "$module" = hp-wmi ]; then
+		options='options hp-wmi force_fan_control_support=1'
+		"${SUDO[@]}" install -d /etc/modprobe.d
+		if ! printf '%s\n' "$options" | "${SUDO[@]}" cmp -s - "$HP_WMI_MODPROBE_CONF"; then
+			printf 'Enabling forced fan-control support by default: %s\n' "$HP_WMI_MODPROBE_CONF"
+			printf '%s\n' "$options" | "${SUDO[@]}" tee "$HP_WMI_MODPROBE_CONF" >/dev/null
+			# Apply a newly restored/changed option even when the module itself is unchanged.
+			[ "$MODULE_PLAN" != skip ] || MODULE_PLAN=load
+		fi
+	fi
 	if [ "$MODULE_PLAN" = install ] || [ "$module" = hp-wmi ]; then
 		"${SUDO[@]}" install -d /etc/modules-load.d
 		printf '%s\n' "$module" | "${SUDO[@]}" tee "/etc/modules-load.d/$module.conf" >/dev/null
@@ -161,7 +172,7 @@ for module in $reload_modules; do
 		hp-wmi)
 			[ ! -d /sys/module/hp_wmi ] || "${SUDO[@]}" modprobe -r hp-wmi
 			[ ! -d /sys/module/hp_bioscfg ] || "${SUDO[@]}" modprobe -r hp-bioscfg
-			"${SUDO[@]}" modprobe hp-wmi
+			"${SUDO[@]}" modprobe hp-wmi force_fan_control_support=1
 			if [ ! -e /sys/devices/platform/hp-wmi/gpu_mux_supported_names ]; then
 				printf 'Custom hp-wmi interfaces are missing after loading; inspect journalctl -k -b.\n' >&2
 				exit 1

@@ -10,6 +10,7 @@ MODULE_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 MODULE_KO="$MODULE_DIR/${MODULE_NAME}.ko"
 INSTALL_PATH="/lib/modules/${KERNEL_RELEASE}/extra/${MODULE_NAME}.ko"
 AUTOLOAD_CONF="/etc/modules-load.d/${MODULE_NAME}.conf"
+MODPROBE_CONF="/etc/modprobe.d/victus-hub-hp-wmi.conf"
 PLATFORM_PATH="/sys/devices/platform/hp-wmi"
 
 if [ "$(id -u)" -eq 0 ]; then
@@ -73,6 +74,9 @@ fi
 printf 'Configuring autoload at boot: %s\n' "$AUTOLOAD_CONF"
 "${SUDO[@]}" install -d /etc/modules-load.d
 printf '%s\n' "$MODULE_NAME" | "${SUDO[@]}" tee "$AUTOLOAD_CONF" >/dev/null
+printf 'Enabling forced fan-control support by default: %s\n' "$MODPROBE_CONF"
+"${SUDO[@]}" install -d /etc/modprobe.d
+printf 'options %s force_fan_control_support=1\n' "$MODULE_NAME" | "${SUDO[@]}" tee "$MODPROBE_CONF" >/dev/null
 
 if [ "$MOK_PENDING" -eq 1 ]; then
   printf 'Installed signed %s; loading and runtime verification deferred until MOK enrollment and reboot.\n' "$MODULE_NAME"
@@ -91,8 +95,8 @@ if [ -d "/sys/module/${BIOSCFG_SYS_NAME}" ]; then
   "${SUDO[@]}" modprobe -r "$BIOSCFG_SYS_NAME" || "${SUDO[@]}" rmmod "$BIOSCFG_SYS_NAME"
 fi
 
-printf 'Loading module...\n'
-"${SUDO[@]}" modprobe "$MODULE_NAME"
+printf 'Loading module with forced fan-control support...\n'
+"${SUDO[@]}" modprobe "$MODULE_NAME" force_fan_control_support=1
 
 if ! cmp -s "$BUILD_NOTE" "/sys/module/${MODULE_SYS_NAME}/notes/.note.gnu.build-id"; then
   printf 'Loaded %s build ID does not match the custom module; installation failed.\n' "$MODULE_NAME" >&2

@@ -620,6 +620,10 @@ fn registration_reinstall_and_unsupported_rgb() {
     assert!(result.status.success(), "{}", text(&result.stderr));
     assert!(text(&result.stderr).contains("continuing without RGB"), "{}", text(&result.stderr));
     assert!(!harness.root.join("etc/modules-load.d/hp-kbd-rgb.conf").exists());
+    assert_eq!(
+        fs::read_to_string(harness.root.join("etc/modprobe.d/victus-hub-hp-wmi.conf")).unwrap(),
+        "options hp-wmi force_fan_control_support=1\n"
+    );
     let sources: Vec<_> = fs::read_dir(harness.root.join("usr/src")).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert_eq!(sources.len(), 2);
     for source in sources {
@@ -650,6 +654,29 @@ fn registration_reinstall_and_unsupported_rgb() {
     let stdout = text(&result.stdout);
     assert!(stdout.contains("hp-wmi is already installed; loading it without rebuilding"), "{stdout}");
     assert!(stdout.contains("hp-kbd-rgb is unchanged and not in use; skipping rebuild and reload"), "{stdout}");
+}
+
+#[test]
+fn restored_fan_control_option_reloads_unchanged_hp_wmi() {
+    let harness = Dkms::new();
+    assert!(harness.install().status.success());
+    harness.load_module("hp_wmi", "same-build");
+    harness.load_module("hp_kbd_rgb", "same-build");
+    let options = harness.root.join("etc/modprobe.d/victus-hub-hp-wmi.conf");
+    fs::remove_file(&options).unwrap();
+    fs::write(&harness.log, "").unwrap();
+    let result = harness.install();
+    assert!(result.status.success(), "{}", text(&result.stderr));
+    assert_eq!(
+        fs::read_to_string(options).unwrap(),
+        "options hp-wmi force_fan_control_support=1\n"
+    );
+    let log = fs::read_to_string(&harness.log).unwrap();
+    assert!(!log.contains("build -m"), "{log}");
+    assert!(!log.contains("install -m"), "{log}");
+    assert!(log.contains("modprobe -r hp-wmi"), "{log}");
+    assert!(log.contains("modprobe hp-wmi force_fan_control_support=1"), "{log}");
+    assert!(!log.contains("modprobe -r hp-kbd-rgb"), "{log}");
 }
 
 #[test]

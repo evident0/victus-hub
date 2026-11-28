@@ -242,6 +242,11 @@ fn install_overrides_stock_and_uninstall_restores_it() {
     assert!(stdout(&result).contains("Verified custom module build ID and MUX interfaces"), "{}", stderr(&result));
     let listed = install.run(&["modinfo".into(), "-n".into(), "hp-wmi".into()]);
     assert!(stdout(&listed).contains("/extra/hp-wmi.ko"), "{}", stdout(&listed));
+    let options = install.root.join("etc/modprobe.d/victus-hub-hp-wmi.conf");
+    assert_eq!(
+        fs::read_to_string(&options).unwrap(),
+        "options hp-wmi force_fan_control_support=1\n"
+    );
     let result = install.bash(&install.scripts.join("uninstall"));
     assert!(stdout(&result).contains("Restored in-tree hp-wmi"), "{}", stderr(&result));
     let expected = format!("-u -k {}\n", install.release).repeat(2);
@@ -255,6 +260,7 @@ fn install_overrides_stock_and_uninstall_restores_it() {
         .any(|entry| entry.file_name().to_string_lossy().starts_with("victus-hub-"));
     assert!(!override_left);
     assert!(!install.root.join("etc/modules-load.d/hp-wmi.conf").exists());
+    assert!(!options.exists());
     assert!(!install.root.join("sys/devices/platform/hp-wmi/gpu_mux_mode").exists());
 }
 

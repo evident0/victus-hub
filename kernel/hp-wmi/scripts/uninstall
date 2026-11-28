@@ -15,6 +15,7 @@ BIOSCFG_SYS_NAME="hp_bioscfg"
 KERNEL_RELEASE="$(uname -r)"
 INSTALL_PATHS=(/lib/modules/"${KERNEL_RELEASE}"/extra/"${MODULE_NAME}".ko{,.xz,.zst,.gz})
 AUTOLOAD_CONF="/etc/modules-load.d/${MODULE_NAME}.conf"
+MODPROBE_CONF="/etc/modprobe.d/victus-hub-hp-wmi.conf"
 DEPMOD_CONF="/etc/depmod.d/victus-hub-hp-wmi-${KERNEL_RELEASE}.conf"
 PLATFORM_PATH="/sys/devices/platform/hp-wmi"
 
@@ -56,6 +57,10 @@ fi
 if [ -f "$AUTOLOAD_CONF" ]; then
   printf 'Removing autoload config: %s\n' "$AUTOLOAD_CONF"
   "${SUDO[@]}" rm -f "$AUTOLOAD_CONF"
+fi
+if [ -f "$MODPROBE_CONF" ]; then
+  printf 'Removing module options: %s\n' "$MODPROBE_CONF"
+  "${SUDO[@]}" rm -f "$MODPROBE_CONF"
 fi
 
 for path in "${INSTALL_PATHS[@]}"; do
