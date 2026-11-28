@@ -136,9 +136,11 @@ Your settings under `~/.config/victus-hub/` and Secure Boot signing keys under
 
 ## Updating
 
-In Settings, select **Check for updates**. When GitHub has a newer release,
-choose **Update**. Victus Hub closes and runs the standard installer in a
-terminal:
+Victus Hub checks GitHub for a newer release when the UI starts and shows a
+desktop notification if one is available. Click the notification to open the
+update confirmation. You can also select **Check for updates** in Settings.
+When GitHub has a newer release, choose **Update**. Victus Hub closes and runs
+the standard installer in a terminal:
 
 ```bash
 curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/install.sh | sudo bash

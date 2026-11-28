@@ -25,6 +25,7 @@ pub(super) struct Running {
 
 pub(super) enum BackgroundEvent {
     Release(Release),
+    StartupRelease(Release),
     Diagnostics(Result<PathBuf, String>),
     State(serde_json::Value),
     Frequency(Result<crate::FrequencyWindow, String>),

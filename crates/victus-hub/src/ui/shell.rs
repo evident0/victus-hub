@@ -20,6 +20,7 @@ use super::controls;
 use super::graph;
 use super::host::{notify_sensors, spawn_sensor_thread, spawn_state_stream};
 use super::keyboard;
+use super::maintenance::{check_updates_on_launch, confirm_update};
 use super::pages;
 use super::session::{EventSender, SensorUpdate, Session};
 use super::view::{deliver_events, on_tick};
@@ -86,6 +87,14 @@ pub fn start(model: Model, own_bus: bool) -> Result<(), String> {
         }
     });
     app.add_action(&quit_action);
+    let update_action = gtk4::gio::SimpleAction::new("update-available", Some(glib::VariantTy::STRING));
+    let current_for_update = Rc::clone(&current);
+    update_action.connect_activate(move |_, parameter| {
+        let (Some(session), Some(tag)) = (current_for_update.borrow().upgrade(), parameter.and_then(glib::Variant::str)) else { return };
+        reveal(&session);
+        confirm_update(&session, tag);
+    });
+    app.add_action(&update_action);
     app.connect_activate(move |app| {
         if let Some(session) = current.borrow().upgrade() {
             reveal(&session);
@@ -346,6 +355,9 @@ pub(super) fn build_ui(
         }
     });
     session.window.present();
+    if !session.model.borrow().offline {
+        check_updates_on_launch(&session);
+    }
     session
 }
 

@@ -25,9 +25,17 @@ pub(super) fn check_updates(session: &Session) {
     session.built.settings.update_status.set_text("Checking for updates…");
     session.built.settings.update_status.set_css_classes(&["sub"]);
     session.built.settings.update_status.set_visible(true);
+    request_release(session, BackgroundEvent::Release);
+}
+
+pub(super) fn check_updates_on_launch(session: &Session) {
+    request_release(session, BackgroundEvent::StartupRelease);
+}
+
+fn request_release(session: &Session, event: fn(Release) -> BackgroundEvent) {
     let tx = session.events_tx.clone();
     let _ = std::thread::Builder::new().name("victus-update".into()).spawn(move || {
-        tx.send(BackgroundEvent::Release(fetch_release()));
+        tx.send(event(fetch_release()));
     });
 }
 
@@ -47,7 +55,16 @@ pub(super) fn show_release(session: &Rc<Session>, release: Release) {
     }
 }
 
-fn confirm_update(session: &Rc<Session>, tag: &str) {
+pub(super) fn show_startup_release(session: &Rc<Session>, release: Release) {
+    let Release::Available(tag) = release else { return };
+    let Some(app) = session.window.application() else { return };
+    let notification = gtk4::gio::Notification::new("Victus Hub update available");
+    notification.set_body(Some(&format!("Version {tag} is available. Click to review the update.")));
+    notification.set_default_action_and_target_value("app.update-available", Some(&tag.to_variant()));
+    app.send_notification(Some("victus-hub-update"), &notification);
+}
+
+pub(super) fn confirm_update(session: &Rc<Session>, tag: &str) {
     let body = format!("Install Victus Hub {tag}?\n\nThe app will close during installation and reopen when it finishes.");
     let dialog = widgets::message_dialog(&session.window, "Update available", &body,
         &[("Cancel", gtk4::ResponseType::Cancel), ("Update", gtk4::ResponseType::Accept)]);

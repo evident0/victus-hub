@@ -19,7 +19,7 @@ use super::labels::{
     accent_hex, accent_rgb, curve_points, fan_description, fan_mode_key,
     light_subtitle, mark_key, mode_name, power_subtitle, program_frequency_slider, program_power_slider,
 };
-use super::maintenance::{show_diagnostics, show_release};
+use super::maintenance::{show_diagnostics, show_release, show_startup_release};
 use super::pages;
 use super::paint;
 use super::readings::{
@@ -89,6 +89,7 @@ pub(super) fn deliver_events(session: &Rc<Session>) {
     for event in events {
         match event {
             BackgroundEvent::Release(release) => show_release(session, release),
+            BackgroundEvent::StartupRelease(release) => show_startup_release(session, release),
             BackgroundEvent::Diagnostics(path) => show_diagnostics(session, path),
             BackgroundEvent::State(value) => apply_remote_state(session, &value),
             BackgroundEvent::Frequency(result) => apply_frequency_view(session, result),
