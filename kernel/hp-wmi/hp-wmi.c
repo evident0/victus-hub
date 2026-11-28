@@ -142,6 +142,13 @@ static const struct thermal_profile_params omen_v1_no_ec_thermal_params = {
 	.ec_tp_offset	= HP_NO_THERMAL_PROFILE_OFFSET,
 };
 
+static const struct thermal_profile_params omen_v1_unknown_ec_thermal_params = {
+	.performance	= HP_OMEN_V1_THERMAL_PROFILE_PERFORMANCE,
+	.balanced	= HP_OMEN_V1_THERMAL_PROFILE_DEFAULT,
+	.low_power	= HP_OMEN_V1_THERMAL_PROFILE_DEFAULT,
+	.ec_tp_offset	= HP_EC_OFFSET_UNKNOWN,
+};
+
 struct hp_wmi_fan_profile_params {
 	int (*get_fan_speed)(int fan);
 	bool fan_table;
@@ -184,6 +191,11 @@ static const struct hp_wmi_board_params omen_v1_no_ec_board_params = {
 	.fan_profile		= &victus_s_fan_profile_params,
 };
 
+static const struct hp_wmi_board_params omen_v1_unknown_ec_board_params = {
+	.thermal_profile	= &omen_v1_unknown_ec_thermal_params,
+	.fan_profile		= &victus_s_fan_profile_params,
+};
+
 /* #238: 878A rejects 0x2e and its fan reads can lock the EC at boot.
  * Do not inherit the Victus-S fan capability from its thermal layout.
  */
@@ -214,7 +226,7 @@ static const char * const omen_thermal_profile_boards[] = {
 	"84DA", "84DB", "84DC",
 	"8572", "8573", "8574", "8575",
 	"8600", "8601", "8602", "8603", "8604", "8605", "8606", "8607", "860A",
-	"8746", "8747", "8748", "8749", "874A", "8786", "8787", "8788", "878A",
+	"8746", "8747", "8748", "8749", "874A", "8787", "8788", "878A",
 	"878B", "878C", "87B5",
 	"886B", "886C", "88C8", "88CB", "88D1", "88D2", "88F4", "88F5", "88F6",
 	"88F7", "88FD", "88FE", "88FF",
@@ -252,8 +264,18 @@ static const char * const victus_thermal_profile_boards[] = {
 /* DMI board-specific feature data for Omen and Victus laptops. */
 static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 	{
+		/* 8786: OMEN Laptop 15-en0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8786") },
+		.driver_data = (void *)&omen_v1_no_ec_board_params,
+	},
+	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "878A") },
 		.driver_data = (void *)&omen_878a_board_params,
+	},
+	{
+		/* 88FA: OMEN by HP Laptop 16-c0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "88FA") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8902") },
@@ -262,6 +284,11 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 	{
 		/* 8A13: OMEN by HP Laptop 16-b1xxx */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8A13") },
+		.driver_data = (void *)&omen_v1_legacy_board_params,
+	},
+	{
+		/* 8A17: OMEN by HP Laptop 17t-ck100 */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8A17") },
 		.driver_data = (void *)&omen_v1_legacy_board_params,
 	},
 	{
@@ -281,8 +308,23 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&omen_v1_legacy_board_params,
 	},
 	{
+		/* 8A4C: OMEN by HP Laptop 16-k0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8A4C") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8A4D") },
 		.driver_data = (void *)&omen_v1_legacy_board_params,
+	},
+	{
+		/* 8A4F: Victus by HP Gaming Laptop 15-fa0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8A4F") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
+		/* 8A50: OMEN by HP Gaming Laptop 16-n0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8A50") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BAA") },
@@ -310,6 +352,16 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
+		/* 8B3B: OMEN by HP Gaming Laptop 16-wd0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8B3B") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8BB2: Victus by HP Gaming Laptop 16-s0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BB2") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BB3") },
 		.driver_data = (void *)&omen_v1_no_ec_board_params,
 	},
@@ -320,6 +372,11 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BC2") },
 		.driver_data = (void *)&omen_v1_board_params,
+	},
+	{
+		/* 8BC8: OMEN by HP Gaming Laptop 16-xf0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BC8") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BCA") },
@@ -335,6 +392,11 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 	},
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BD5") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
+		/* 8C2D: Victus by HP Gaming Laptop 15-fa1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C2D") },
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
@@ -369,12 +431,27 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
+		/* 8C9A: OMEN by HP Gaming Laptop 16-xd0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C9A") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C9C") },
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
+		/* 8D07: Victus by HP Gaming Laptop 15-fb2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8D07") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8D26") },
 		.driver_data = (void *)&omen_v1_legacy_board_params,
+	},
+	{
+		/* 8D2F: HP Omen 16-am0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8D2F") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8D3F") },
@@ -402,6 +479,11 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&omen_v1_no_ec_board_params,
 	},
 	{
+		/* 8DCF: Victus by HP Gaming Laptop 15-fa2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8DCF") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
 		/* 8DD0: Victus by HP Gaming Laptop 15-fb3xxx */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8DD0") },
 		.driver_data = (void *)&omen_v1_no_ec_board_params,
@@ -411,8 +493,48 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&omen_v1_no_ec_board_params,
 	},
 	{
+		/* 8E0F: Victus by HP Gaming Laptop 15-fa2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8E0F") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8E35") },
 		.driver_data = (void *)&omen_v1_legacy_board_params,
+	},
+	{
+		/* 8E71: Victus by HP Gaming Laptop 15-fa1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8E71") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
+		/* 8E9A: HyperX OMEN MAX Gaming Laptop 16-ah1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8E9A") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8E9F: OMEN MAX Gaming Laptop 16-ak0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8E9F") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8EDD: OMEN HyperX Gaming Laptop 15/16 */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8EDD") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8EDF: HyperX OMEN Gaming Laptop 15-ga0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8EDF") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8EEC: OMEN HyperX Gaming Laptop 15/16 */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8EEC") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8EEF: OMEN HyperX Gaming Laptop 15/16 */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8EEF") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{},
 };
