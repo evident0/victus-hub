@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use victus_core::{
     active_curve_drives_fans, battery_should_hold, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action, key_frames,
     lighting_to_value, normalize_lighting_settings, step_brightness_settings, step_effect_settings, step_increment,
-    FanConfig, FanController, FanEnable, FanIo, HardwareAction, HubError, HubResult, LightingSettings, PowerPolicy, RgbColor,
+    FanConfig, fan_mode_steps, FanController, FanMode, MaxTimer, FanEnable, FanIo, HardwareAction, HubError, HubResult, LightingSettings, PowerPolicy, RgbColor,
     ANIM_INTERVAL_MS, STATIC_INTERVAL_MS, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS,
 };
 
@@ -31,6 +31,7 @@ pub struct Runtime<P: Platform> {
     state: victus_core::DaemonState,
     pub shortcuts: ProgramShortcuts,
     fan: FanController,
+    max_timer: MaxTimer,
     profile: Option<i32>,
     on_battery: Option<bool>,
     last_power_apply: f64,
@@ -80,6 +81,7 @@ impl<P: Platform> Runtime<P> {
             state_path,
             shortcuts: ProgramShortcuts::load(shortcuts_path),
             fan: FanController::default(),
+            max_timer: MaxTimer::default(),
             profile: None,
             on_battery: None,
             last_power_apply: 0.0,
@@ -141,7 +143,7 @@ impl<P: Platform> Runtime<P> {
     }
 
     pub fn fan_needs_gpu_temp(&self) -> bool {
-        active_curve_drives_fans(&self.state.fan, self.platform.manual_fan())
+        active_curve_drives_fans(&self.state.fan, self.platform.manual_fan()) || self.max_ends_when_cool()
     }
 
     fn persist(&mut self) {
@@ -212,6 +214,22 @@ impl<P: Platform> Runtime<P> {
                 log::error!("desktop settings import failed: {error}");
                 false
             }
+        }
+    }
+
+    fn max_ends_when_cool(&self) -> bool {
+        self.state.fan.max_return == "cool" && FanMode::from_config(&self.state.fan) == FanMode::Max
+    }
+
+    /// Fans at full speed go back to Auto when the user's condition is met.
+    fn poll_max(&mut self, now: f64) {
+        if self.suspended { return; }
+        let disable_nvidia = self.nvidia_queries_disabled();
+        let platform = &mut self.platform;
+        let over = self.max_timer.over(&self.state.fan, now, || platform.temps(disable_nvidia).unwrap_or_default());
+        if over && let Some(config) = fan_mode_steps(&self.state.fan, FanMode::Auto).pop() {
+            log::info!("fans return to Auto");
+            self.set_fan_config(config);
         }
     }
 
@@ -375,13 +393,14 @@ impl<P: Platform> Runtime<P> {
     }
 
     pub fn fan_poll(&mut self, now: f64) {
+        self.poll_max(now);
         let config = self.state.fan.clone();
         if !self.platform.manual_fan() && config.custom_enabled && config.manual_preset.is_none() {
             self.fan.state.on_leave_custom();
             self.platform.release_gpu();
             return;
         }
-        if self.suspended || !config.custom_enabled || config.manual_preset.is_some() {
+        if (self.suspended || !config.custom_enabled || config.manual_preset.is_some()) && !self.max_ends_when_cool() {
             self.platform.release_gpu();
         }
         let profile = self.profile;

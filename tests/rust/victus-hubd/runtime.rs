@@ -485,3 +485,45 @@ fn the_battery_stops_at_its_limit_and_is_released_with_the_daemon() {
     assert!(!at(&mut runtime, 100));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn full_speed_ends_after_a_time_or_once_cool() {
+    let dir = offline_scratch("max-return");
+    let mut runtime = runtime(&dir);
+    let max = |choice: &str| FanConfig { manual_preset: Some("max".into()), max_return: choice.into(), ..FanConfig::default() };
+    let mode = |runtime: &Runtime<FakePlatform>| FanMode::from_config(&runtime.snapshot().fan);
+    runtime.set_fan_config(max("never"));
+    runtime.fan_poll(0.0);
+    runtime.fan_poll(1e6);
+    assert_eq!(mode(&runtime), FanMode::Max);
+    assert!(!runtime.fan_needs_gpu_temp());
+
+    runtime.set_fan_config(FanConfig::default());
+    runtime.fan_poll(1e6);
+    runtime.set_fan_config(max("15"));
+    runtime.fan_poll(1e6 + 1.0);
+    runtime.fan_poll(1e6 + 900.0);
+    assert_eq!(mode(&runtime), FanMode::Max);
+    runtime.fan_poll(1e6 + 901.0);
+    assert_eq!(mode(&runtime), FanMode::Auto);
+    assert_eq!(runtime.snapshot().fan.max_return, "15", "the choice stays for next time");
+
+    runtime.set_fan_config(max("cool"));
+    assert!(runtime.fan_needs_gpu_temp());
+    for (now, cpu, gpu, expected) in [
+        (0.0, Some(55.0), Some(70.0), FanMode::Max),
+        (200.0, Some(55.0), Some(50.0), FanMode::Max),
+        // One hot reading starts the two minutes again, and so does a failed one.
+        (250.0, Some(61.0), Some(50.0), FanMode::Max),
+        (260.0, Some(50.0), None, FanMode::Max),
+        (330.0, None, None, FanMode::Max),
+        (340.0, Some(50.0), None, FanMode::Max),
+        (459.0, Some(50.0), None, FanMode::Max),
+        (460.0, Some(50.0), None, FanMode::Auto),
+    ] {
+        runtime.platform.temps = (cpu, gpu);
+        runtime.fan_poll(now);
+        assert_eq!(mode(&runtime), expected, "{now}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

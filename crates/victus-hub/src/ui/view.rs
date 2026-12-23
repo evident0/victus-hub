@@ -16,7 +16,7 @@ use super::graph;
 use super::host::refresh_frequency;
 use super::keyboard::{ignores_color, needs_color2, sync_color_entries};
 use super::labels::{
-    accent_hex, accent_rgb, curve_points, fan_description, fan_mode_key,
+    accent_hex, accent_rgb, max_return_index, curve_points, fan_description, fan_mode_key,
     light_subtitle, mark_key, mode_name, power_subtitle, program_frequency_slider, program_power_slider,
 };
 use super::maintenance::{show_diagnostics, show_release, show_startup_release};
@@ -237,6 +237,7 @@ pub(super) fn refresh_view(session: &Session) {
     session.built.home.curve_row.set_visible(mode == FanMode::Custom);
     session.built.fans.editor.set_visible(mode == FanMode::Custom);
     session.built.fans.info.set_visible(mode != FanMode::Custom);
+    session.built.fans.max_row.set_visible(mode == FanMode::Max);
     widgets::mark(&[session.built.fans.cpu_link.clone(), session.built.fans.gpu_link.clone()], Some(usize::from(!session.curve_cpu.get())));
     widgets::mark(&session.built.home.mux_buttons, mux_index);
     let white = session.model.borrow().host.keyboard_white;
@@ -342,6 +343,7 @@ pub(super) fn apply_remote_state(session: &Session, value: &serde_json::Value) {
     }
     session.built.fans.response.set_selected(u32::from(model.state.fan.curve_response == CURVE_RESPONSE_AGGRESSIVE));
     session.built.fans.min_change.set_value(model.state.fan.min_fan_change_pct);
+    session.built.fans.max_return.set_selected(max_return_index(&model.state.fan));
     let save_lighting = session.light_at.get().is_none() && model.state.lighting != old.lighting;
     let lighting = model.state.lighting.clone();
     let offline = model.offline;

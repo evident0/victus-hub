@@ -14,6 +14,11 @@ pub const EWMA_LAMBDA_DECREASE: f64 = 0.1;
 pub const SMART_EWMA_LAMBDA_INCREASE: f64 = 0.7;
 pub const SMART_EWMA_LAMBDA_DECREASE: f64 = 0.05;
 pub const CURVE_HYSTERESIS_C: f64 = 5.0;
+/// When fans at full speed go back to Auto: never, once the laptop is cool, or
+/// after some minutes.
+pub const MAX_RETURNS: [&str; 5] = ["never", "cool", "15", "30", "60"];
+pub const MAX_COOL_BELOW_C: f64 = 60.0;
+pub const MAX_COOL_SECONDS: f64 = 120.0;
 pub const OVERHEAT_THRESHOLD_C: f64 = 90.0;
 pub const OVERHEAT_RELEASE_C: f64 = 85.0;
 pub const OVERHEAT_MIN_FAN_PCT: f64 = 50.0;
@@ -58,6 +63,8 @@ pub struct FanConfig {
     pub min_fan_change_pct: f64,
     pub smart_enabled: bool,
     pub curve_response: String,
+    /// One of `MAX_RETURNS`.
+    pub max_return: String,
 }
 
 impl Default for FanConfig {
@@ -161,6 +168,11 @@ pub fn config_from_value(stored: &Value) -> FanConfig {
         .filter(|value| *value == CURVE_RESPONSE_SMOOTH || *value == CURVE_RESPONSE_AGGRESSIVE)
         .unwrap_or(CURVE_RESPONSE_SMOOTH)
         .to_owned();
+    let max_return = get("max_return")
+        .and_then(Value::as_str)
+        .filter(|value| MAX_RETURNS.contains(value))
+        .unwrap_or(MAX_RETURNS[0])
+        .to_owned();
     let cpu_map = get("curve_points_by_profile").and_then(Value::as_object);
     let gpu_map = get("gpu_curve_points_by_profile").and_then(Value::as_object);
     let profiles = PROFILE_KEYS
@@ -177,6 +189,7 @@ pub fn config_from_value(stored: &Value) -> FanConfig {
         min_fan_change_pct,
         smart_enabled,
         curve_response,
+        max_return,
     }
 }
 
@@ -194,6 +207,7 @@ pub fn config_to_value(config: &FanConfig) -> Value {
         "smart_curve_enabled": config.smart_enabled,
         "fan_curve_response": config.curve_response,
         "manual_preset": config.manual_preset,
+        "max_return": config.max_return,
         "min_fan_change_pct": config.min_fan_change_pct,
         "curve_points_by_profile": cpu,
         "gpu_curve_points_by_profile": gpu,
@@ -532,6 +546,35 @@ pub trait FanIo {
     /// as opposed to a sensor that failed to answer.
     fn gpu_asleep(&self) -> bool {
         false
+    }
+}
+
+/// Watches fans at full speed for the moment to go back to Auto.
+#[derive(Debug, Default)]
+pub struct MaxTimer {
+    since: Option<f64>,
+    cool_since: Option<f64>,
+}
+
+impl MaxTimer {
+    /// Call regularly. `temps` is asked for only when the choice needs them.
+    pub fn over(&mut self, config: &FanConfig, now: f64, temps: impl FnOnce() -> (Option<f64>, Option<f64>)) -> bool {
+        if FanMode::from_config(config) != FanMode::Max {
+            *self = Self::default();
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        if config.max_return != "cool" {
+            self.cool_since = None;
+            return config.max_return.parse::<f64>().is_ok_and(|minutes| now - since >= minutes * 60.0);
+        }
+        let (cpu, gpu) = temps();
+        let hottest = cpu.into_iter().chain(gpu).reduce(f64::max);
+        if !hottest.is_some_and(|temp| temp < MAX_COOL_BELOW_C) {
+            self.cool_since = None;
+            return false;
+        }
+        now - *self.cool_since.get_or_insert(now) >= MAX_COOL_SECONDS
     }
 }
 

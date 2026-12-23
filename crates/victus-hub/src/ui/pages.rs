@@ -77,6 +77,8 @@ pub struct Fans {
     pub chart: DrawingArea,
     pub response: DropDown,
     pub min_change: SpinButton,
+    pub max_row: Box,
+    pub max_return: DropDown,
 }
 
 pub struct Keyboard {
@@ -647,6 +649,9 @@ fn fans(modes: &[String]) -> (Box, Fans) {
     editor.append(&response_row);
     editor.append(&min_row);
     page.append(&editor);
+    let max_return = widgets::dropdown(&["Never", "When cool", "After 15 min", "After 30 min", "After 60 min"]);
+    let max_row = settings_row("Return to Auto", "Cool means below 60 °C for two minutes", &max_return);
+    page.append(&max_row);
     let info = Label::new(None);
     info.set_wrap(true);
     // GTK's default natural size for a wrapping label is roughly square, so
@@ -660,7 +665,7 @@ fn fans(modes: &[String]) -> (Box, Fans) {
     info.set_vexpand(true);
     info.set_yalign(0.0);
     page.append(&info);
-    let fans = Fans { head_status, mode_keys, mode_buttons, editor, info, cpu_link, gpu_link, chart, response, min_change };
+    let fans = Fans { head_status, mode_keys, mode_buttons, editor, info, cpu_link, gpu_link, chart, response, min_change, max_row, max_return };
     (page, fans)
 }
 

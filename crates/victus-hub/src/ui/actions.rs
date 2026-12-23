@@ -75,6 +75,7 @@ pub(super) fn sync_controls(session: &Session) {
     let response = if model.state.fan.curve_response == CURVE_RESPONSE_AGGRESSIVE { 1 } else { 0 };
     session.built.fans.response.set_selected(response);
     session.built.fans.min_change.set_value(model.state.fan.min_fan_change_pct);
+    session.built.fans.max_return.set_selected(super::labels::max_return_index(&model.state.fan));
     let lighting = normalize_lighting_settings(&model.state.lighting, model.zones);
     session.built.keyboard.brightness.set_value(f64::from(lighting.brightness));
     session.built.keyboard.speed.set_value(f64::from(lighting.speed));

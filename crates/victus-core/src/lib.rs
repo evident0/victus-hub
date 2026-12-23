@@ -31,7 +31,7 @@ pub use fan::{
     active_curve_drives_fans, compute_ewma, config_from_value, config_to_value, curve_response_params,
     default_cpu_points, default_gpu_points, fan_enable_mode, fan_mode_steps, hysteretic_curve_target,
     interpolate_fan, load_config, normalize_fan_points, pct_to_pwm, profile_index, save_config_text, smart_cpu_points,
-    smart_gpu_points, update_curve_target, update_overheat, FanConfig, FanController, FanEnable, FanIo,
+    smart_gpu_points, update_curve_target, update_overheat, FanConfig, FanController, MaxTimer, MAX_RETURNS, FanEnable, FanIo,
     FanMode, FanPoint, FanProfileConfig, LoopState, CPU_TEMP_MAX_C, CURVE_RESPONSE_AGGRESSIVE,
     CURVE_RESPONSE_SMOOTH, GPU_TEMP_MAX_C, TEMP_MIN_C,
 };

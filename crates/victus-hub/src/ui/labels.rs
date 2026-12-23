@@ -24,11 +24,15 @@ pub(super) fn fan_mode_key(mode: FanMode) -> &'static str {
     }
 }
 
+pub(super) fn max_return_index(config: &FanConfig) -> u32 {
+    victus_core::MAX_RETURNS.iter().position(|choice| *choice == config.max_return).unwrap_or(0) as u32
+}
+
 pub(super) fn fan_description(mode: FanMode) -> &'static str {
     match mode {
         FanMode::Auto => "Automatic fan control follows the firmware's own fan curve.",
         FanMode::Smart => "Smart fan control follows the built-in curve with faster smoothing.",
-        FanMode::Max => "Both fans run at full speed. Select another mode to return to automatic or curve-based control.",
+        FanMode::Max => "Both fans run at full speed.",
         FanMode::Custom => "Select Custom to edit this profile's CPU and GPU fan curves.",
     }
 }

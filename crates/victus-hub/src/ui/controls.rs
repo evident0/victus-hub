@@ -204,6 +204,14 @@ fn wire_fans(session: &Rc<Session>) {
         schedule_fan_if_custom(&session);
     });
     let weak = Rc::downgrade(session);
+    session.built.fans.max_return.connect_selected_notify(move |dropdown| {
+        let Some(session) = weak.upgrade() else { return };
+        if session.suppress.get() { return; }
+        let Some(choice) = victus_core::MAX_RETURNS.get(dropdown.selected() as usize) else { return };
+        (*choice).clone_into(&mut session.model.borrow_mut().state.fan.max_return);
+        super::actions::schedule(&session, false);
+    });
+    let weak = Rc::downgrade(session);
     session.built.fans.min_change.connect_value_changed(move |spin| {
         let Some(session) = weak.upgrade() else { return };
         if session.suppress.get() { return; }

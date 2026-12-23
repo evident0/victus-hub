@@ -285,6 +285,7 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         model.host.gpu_name = "NVIDIA GeForce RTX 4060".into();
         model.host.mux = vec![crate::MuxChoice { label: "Hybrid".into(), index: 0 }, crate::MuxChoice { label: "Discrete".into(), index: 1 }];
         model.host.mux_index = 0;
+        if intel { model.state.fan.manual_preset = Some("max".into()); model.state.fan.max_return = "cool".into(); }
         model.host.gpu_power = !intel;
         model.host.power_gain = !intel;
         model.host.battery_limit = !intel;
@@ -299,6 +300,10 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         assert_eq!(session.built.power.stapm.row.is_visible(), !intel);
         assert_eq!(session.built.power.tctl.row.is_visible(), !intel);
         assert_eq!(session.built.power.uv_wrap.is_visible(), intel);
+        assert_eq!(session.built.fans.max_row.is_visible(), intel);
+        assert_eq!(session.built.fans.max_return.selected(), u32::from(intel));
+        session.built.fans.max_return.set_selected(3);
+        assert_eq!(model.borrow().state.fan.max_return, "30");
         assert_eq!(session.built.power.gpu_wrap.is_visible(), !intel);
         assert!(session.built.power.gpu_buttons[2].has_css_class("on"));
         session.built.power.gpu_buttons[3].emit_clicked();
@@ -316,7 +321,7 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         assert_eq!(session.built.home.footer_left.text(), "HP Victus");
         assert!(session.built.power.freq_note.text().contains("all 8 CPU policies"));
         assert!(session.built.power.freq_note.text().contains("Current limits differ"));
-        for index in [0, 1, 3, 5] {
+        for index in [0, 1, 2, 3, 5] {
             show_page(&session, index);
             snapshot_ui(&session, &format!("{name}-{}", PAGE_NAMES[index]));
             if let Some(scroll) = session.built.stack.visible_child().and_downcast::<gtk4::ScrolledWindow>().filter(|_| index == 1) {
