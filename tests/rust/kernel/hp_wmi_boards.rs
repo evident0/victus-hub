@@ -38,7 +38,7 @@ fn every_board_is_listed_once_with_its_verified_thermal_layout() {
         // Thermal policy v1: modes 0x30 and 0x31.
         ("8C9D", "omen_v1_unknown_ec_board_params"),
         ("8CC0", "omen_v1_unknown_ec_board_params"),
-        ("8F21", "omen_8f21_board_params"),
+        ("8F21", "omen_v1_unknown_ec_board_params"),
     ] {
         assert_eq!(boards.get(board).map(String::as_str), Some(params), "{board}");
     }

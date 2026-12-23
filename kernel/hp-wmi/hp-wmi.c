@@ -18,6 +18,7 @@
 #include <linux/bits.h>
 #include <linux/cleanup.h>
 #include <linux/compiler_attributes.h>
+#include <linux/delay.h>
 #include <linux/dmi.h>
 #include <linux/fixp-arith.h>
 #include <linux/hwmon.h>
@@ -38,6 +39,9 @@
 #include <linux/string.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
+
+#include <asm/cpufeature.h>
+#include <asm/msr.h>
 
 MODULE_AUTHOR("Matthew Garrett <mjg59@srcf.ucam.org>");
 MODULE_DESCRIPTION("HP laptop WMI driver");
@@ -159,8 +163,6 @@ struct hp_wmi_board_params {
 	const struct hp_wmi_fan_profile_params *fan_profile;
 	/* GPU power follows the 0x1A mode; the 0x22 command must not be sent. */
 	bool firmware_gpu_power;
-	/* 0x29 takes the "default" value literally and caps the CPU at 0 W. */
-	bool keep_cpu_power_limits;
 };
 
 static int hp_wmi_get_fan_speed_victus_s(int fan);
@@ -211,11 +213,7 @@ static const struct hp_wmi_board_params victus_s_firmware_gpu_board_params = {
 	.firmware_gpu_power	= true,
 };
 
-static const struct hp_wmi_board_params omen_8f21_board_params = {
-	.thermal_profile	= &omen_v1_unknown_ec_thermal_params,
-	.fan_profile		= &victus_s_fan_profile_params,
-	.keep_cpu_power_limits	= true,
-};
+
 
 /* #238: 878A rejects 0x2e and its fan reads can lock the EC at boot.
  * Do not inherit the Victus-S fan capability from its thermal layout.
@@ -274,6 +272,18 @@ static const char * const omen_thermal_profile_force_v0_boards[] = {
 static const char * const omen_timed_thermal_profile_boards[] = {
 	"8A15",
 	"8BAD",
+};
+
+/*
+ * DMI board names of laptops whose firmware takes the "restore the default
+ * power limits" value of command 0x29 literally and caps the CPU at 0 W, which
+ * leaves it at 400 MHz. Reported on 8D2F, 8D40 and 8EDD (omen-space #380, #435,
+ * #415); the others are their sister models.
+ */
+static const char * const literal_power_limit_boards[] = {
+	"8D2F", "8D3F", "8D40",
+	"8EDD", "8EDF", "8EEC", "8EEF",
+	"8F21",
 };
 
 /* DMI Board names of Victus 16-d and 16-e laptops */
@@ -585,7 +595,7 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 	{
 		/* 8F21: HyperX OMEN Gaming Laptop 16-ap1xxx */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8F21") },
-		.driver_data = (void *)&omen_8f21_board_params,
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{},
 };
@@ -2444,6 +2454,60 @@ static int victus_s_set_cpu_pl1_pl2(u8 pl1, u8 pl2)
 	return ret;
 }
 
+#define RAPL_PL_POWER		GENMASK_ULL(14, 0)
+#define RAPL_PL2_SHIFT		32
+
+/* A power limit of 0 W where there was one before */
+static bool victus_s_limits_collapsed(u64 before, u64 after)
+{
+	return ((before & RAPL_PL_POWER) && !(after & RAPL_PL_POWER)) ||
+	       (((before >> RAPL_PL2_SHIFT) & RAPL_PL_POWER) &&
+		!((after >> RAPL_PL2_SHIFT) & RAPL_PL_POWER));
+}
+
+/*
+ * Ask the firmware for its default PL1 and PL2. Some boards set them to 0 W
+ * instead, so on Intel check the result, put the old limits back and do not ask
+ * again.
+ */
+static int victus_s_reset_cpu_power_limits(void)
+{
+	static bool resets_to_zero;
+	const char *board = dmi_get_system_info(DMI_BOARD_NAME);
+	u64 before, after;
+	bool readable;
+	int ret, i;
+
+	if (resets_to_zero ||
+	    (board && match_string(literal_power_limit_boards,
+				   ARRAY_SIZE(literal_power_limit_boards),
+				   board) >= 0))
+		return 0;
+
+	readable = boot_cpu_data.x86_vendor == X86_VENDOR_INTEL &&
+		   !rdmsrq_safe(MSR_PKG_POWER_LIMIT, &before);
+
+	ret = victus_s_set_cpu_pl1_pl2(HP_POWER_LIMIT_DEFAULT,
+				       HP_POWER_LIMIT_DEFAULT);
+	if (ret || !readable)
+		return ret;
+
+	/* The embedded controller may take a moment to write the limits. */
+	for (i = 0; i < 2; i++) {
+		if (i)
+			msleep(20);
+		if (rdmsrq_safe(MSR_PKG_POWER_LIMIT, &after))
+			return 0;
+		if (!victus_s_limits_collapsed(before, after))
+			continue;
+		resets_to_zero = true;
+		pr_warn("firmware set the CPU power limits to 0 W, restoring them\n");
+		return wrmsrq_safe(MSR_PKG_POWER_LIMIT, before);
+	}
+
+	return 0;
+}
+
 static int platform_profile_victus_s_get_ec(enum platform_profile_option *profile)
 {
 	int ret = 0;
@@ -2699,11 +2763,9 @@ static int victus_s_powersource_event(struct notifier_block *nb,
 	 * Seen on HP 16-s1034nf (board 8C9C) with F.11 and F.13 BIOS versions.
 	 */
 
-	if (actual_profile == PLATFORM_PROFILE_PERFORMANCE &&
-	    !active_board_params->keep_cpu_power_limits) {
+	if (actual_profile == PLATFORM_PROFILE_PERFORMANCE) {
 		pr_debug("Triggering CPU PL1/PL2 actualization\n");
-		err = victus_s_set_cpu_pl1_pl2(HP_POWER_LIMIT_DEFAULT,
-					       HP_POWER_LIMIT_DEFAULT);
+		err = victus_s_reset_cpu_power_limits();
 		if (err)
 			pr_warn("Failed to actualize power limits: %d\n", err);
 

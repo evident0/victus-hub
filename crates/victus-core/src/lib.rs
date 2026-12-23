@@ -115,6 +115,10 @@ mod hp_wmi_fan_settings_tests;
 mod hp_wmi_installation_tests;
 
 #[cfg(test)]
+#[path = "../../../tests/rust/kernel/hp_wmi_power.rs"]
+mod hp_wmi_power_tests;
+
+#[cfg(test)]
 #[path = "../../../tests/rust/scripts/install_preflight.rs"]
 mod install_preflight_tests;
 
