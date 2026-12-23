@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gtk4::gio::ApplicationFlags;
 use gtk4::glib;
 use gtk4::prelude::*;
-use victus_core::FanMode;
+use victus_core::{FanMode, UndervoltKind};
 
 use super::actions::*;
 use super::maintenance::Release;
@@ -280,6 +280,7 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
     for (intel, zones, name) in [(true, 1, "intel-single"), (false, 4, "amd-mux")] {
         let mut model = Model::offline(zones);
         model.host.intel = intel;
+        model.host.undervolt_kind = Some(if intel { UndervoltKind::Intel } else { UndervoltKind::Amd });
         model.host.frequency = Some(crate::FrequencyWindow { lower: 400_000, upper: 5_000_000, minimum: 800_000, maximum: 4_200_000, policies: 8, mixed: true });
         model.host.product = "HP Victus (test board)".into();
         model.host.gpu_name = "NVIDIA GeForce RTX 4060".into();
@@ -301,7 +302,9 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
             &Arc::new(wake), &Rc::new(RefCell::new(None)), &Arc::new((Mutex::new(0), Condvar::new())));
         assert_eq!(session.built.power.stapm.row.is_visible(), !intel);
         assert_eq!(session.built.power.tctl.row.is_visible(), !intel);
-        assert_eq!(session.built.power.uv_wrap.is_visible(), intel);
+        assert!(session.built.power.uv_wrap.is_visible());
+        assert_eq!(session.built.power.uv_cache.row.is_visible(), intel);
+        assert_eq!(session.built.power.uv_core.scale.adjustment().lower(), if intel { -250.0 } else { -30.0 });
         assert_eq!(session.built.fans.max_row.is_visible(), intel);
         assert_eq!(session.built.fans.separate_row.is_visible(), !intel);
         assert_eq!(session.built.fans.separate.is_active(), !intel);

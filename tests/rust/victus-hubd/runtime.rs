@@ -600,3 +600,24 @@ fn each_power_mode_can_remember_its_fan_mode() {
     assert_eq!(mode(&runtime), FanMode::Max);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_curve_offset_is_tried_first_and_only_on_the_right_processor() {
+    let dir = offline_scratch("curve-offset");
+    let mut runtime = runtime(&dir);
+    let peer = crate::auth::Peer { uid: 0, pid: 1, authorized: true };
+    let ask = |runtime: &mut Runtime<FakePlatform>, request: &str| crate::dispatch::dispatch(runtime, &peer, request);
+    assert!(ask(&mut runtime, "amd-undervolt\t-10").starts_with("ERR"), "an Intel processor");
+    runtime.platform.undervolt_kind = None;
+    assert!(ask(&mut runtime, "amd-undervolt\t-10").starts_with("ERR"));
+    assert!(ask(&mut runtime, "intel-undervolt\t-10\t0").starts_with("ERR"));
+    runtime.platform.undervolt_kind = Some(UndervoltKind::Amd);
+    assert!(ask(&mut runtime, "intel-undervolt\t-10\t0").starts_with("ERR"));
+    assert!(ask(&mut runtime, "amd-undervolt\t-31").starts_with("ERR"));
+    assert!(runtime.platform.log.iter().all(|line| !line.starts_with("undervolt")));
+    assert!(ask(&mut runtime, "amd-undervolt\t-10").starts_with(&format!("OK\t{UNDERVOLT_TRIAL}")));
+    assert!(ask(&mut runtime, "intel-undervolt-revert").starts_with("OK"));
+    let written: Vec<_> = runtime.platform.log.iter().filter(|line| line.starts_with("undervolt")).collect();
+    assert_eq!(written, ["undervolt -10 0", "undervolt 0 0"]);
+    let _ = std::fs::remove_dir_all(dir);
+}

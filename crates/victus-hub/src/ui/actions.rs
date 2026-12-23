@@ -8,7 +8,7 @@ use gtk4::glib::ControlFlow;
 use gtk4::prelude::*;
 use victus_core::{
     fan_mode_steps, normalize_lighting_settings, parse_status_response, power_to_value, transact, validate_frequency,
-    validate_undervolt, FanMode, PowerPolicy, CURVE_RESPONSE_AGGRESSIVE,
+    validate_undervolt, UndervoltKind, FanMode, PowerPolicy, CURVE_RESPONSE_AGGRESSIVE,
 };
 
 use super::host::{notify_sensors, refresh_frequency};
@@ -205,19 +205,29 @@ pub(super) fn apply_frequency(session: &Session) {
     submit_control(session, format!("cpu-frequency-config\t{minimum}\t{maximum}"), ControlRequest::Frequency(minimum, maximum));
 }
 
+fn undervolt_kind(session: &Session) -> UndervoltKind {
+    session.model.borrow().host.undervolt_kind.unwrap_or(UndervoltKind::Intel)
+}
+
 pub(super) fn apply_undervolt(session: &Session) {
     if !session.built.power.uv_apply.is_sensitive() { return; }
-    let core = paint::round_i32(session.built.power.uv_core.scale.value()).clamp(-250, 0);
+    let core = paint::round_i32(session.built.power.uv_core.scale.value());
     let cache = paint::round_i32(session.built.power.uv_cache.scale.value()).clamp(-250, 0);
-    if let Err(error) = validate_undervolt(core, cache) {
+    let kind = undervolt_kind(session);
+    let (request, valid) = match kind {
+        UndervoltKind::Intel => (format!("intel-undervolt\t{core}\t{cache}"), validate_undervolt(core, cache)),
+        UndervoltKind::Amd => (format!("amd-undervolt\t{core}"), victus_core::validate_curve_offset(core)),
+    };
+    let cache = if kind == UndervoltKind::Amd { 0 } else { cache };
+    if let Err(error) = valid {
         session.built.power.uv_status.set_text(&error.to_string());
         return;
     }
     session.built.power.uv_apply.set_sensitive(false);
     session.built.power.uv_core.row.set_sensitive(false);
     session.built.power.uv_cache.row.set_sensitive(false);
-    session.built.power.uv_status.set_text("Applying Intel undervolt…");
-    submit_control(session, format!("intel-undervolt\t{core}\t{cache}"), ControlRequest::Undervolt(core, cache));
+    session.built.power.uv_status.set_text("Applying undervolt…");
+    submit_control(session, request, ControlRequest::Undervolt(core, cache));
 }
 
 /// Ask whether offsets on trial may stay. The daemon takes them back by itself,
@@ -225,7 +235,7 @@ pub(super) fn apply_undervolt(session: &Session) {
 fn confirm_undervolt(session: &Session, core: i32, cache: i32) {
     let seconds = victus_core::UNDERVOLT_TRIAL_SECONDS;
     let dialog = widgets::message_dialog(&session.window, "Undervolt",
-        &format!("Keep these voltage offsets?\n\nCore {core} mV, cache {cache} mV. Put some load on the CPU to test them. If you do nothing, the previous offsets return after {seconds} seconds."),
+        &format!("Keep this undervolt ({})?\n\nPut some load on the CPU to test it. If you do nothing, the previous setting returns after {seconds} seconds.", victus_core::undervolt_text(undervolt_kind(session), core, cache)),
         &[("Revert", gtk4::ResponseType::Cancel), ("Keep", gtk4::ResponseType::Accept)]);
     dialog.set_default_response(gtk4::ResponseType::Cancel);
     let answered = Rc::new(Cell::new(false));
@@ -341,7 +351,7 @@ pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Re
             refresh_frequency(session);
         }
         ControlRequest::Undervolt(core, cache) if result.as_ref().is_ok_and(|message| message.starts_with(victus_core::UNDERVOLT_TRIAL)) => {
-            session.built.power.uv_status.set_text(&format!("Trying undervolt: core {core} mV · cache {cache} mV"));
+            session.built.power.uv_status.set_text(&format!("Trying undervolt: {}", victus_core::undervolt_text(undervolt_kind(session), core, cache)));
             confirm_undervolt(session, core, cache);
         }
         ControlRequest::UndervoltRevert => {
@@ -362,7 +372,7 @@ pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Re
             session.built.power.uv_cache.row.set_sensitive(true);
             if !success {
                 let message = result.as_ref().err().map_or("Undervolt failed", String::as_str);
-                session.built.power.uv_status.set_text(&format!("Could not apply Intel undervolt: {message}"));
+                session.built.power.uv_status.set_text(&format!("Could not apply undervolt: {message}"));
                 show_status(session);
                 return;
             }
@@ -380,7 +390,7 @@ pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Re
                     return;
                 }
             }
-            session.built.power.uv_status.set_text(&format!("Undervolt applied: core {core} mV · cache {cache} mV"));
+            session.built.power.uv_status.set_text(&format!("Undervolt applied: {}", victus_core::undervolt_text(undervolt_kind(session), core, cache)));
         }
     }
     show_status(session);

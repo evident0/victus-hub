@@ -44,6 +44,7 @@ pub struct SysPlatform {
     allow_nvml: bool,
     nvidia_present: bool,
     intel: bool,
+    undervolt_kind: Option<victus_core::UndervoltKind>,
     per_key: Option<Arc<PerKeyKeyboard>>,
     /// The frame being put together for a per-key keyboard.
     key_colors: Vec<RgbColor>,
@@ -85,6 +86,7 @@ impl SysPlatform {
             allow_nvml: true,
             nvidia_present: Path::new("/sys/module/nvidia").exists(),
             intel: cpu_is_intel(Path::new("/proc/cpuinfo")),
+            undervolt_kind: std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|text| victus_core::undervolt_kind(&text)),
             per_key: None,
             key_colors: Vec::new(),
             user_brightness: 255,
@@ -392,8 +394,10 @@ impl Platform for SysPlatform {
         log::info!("[power-limits] Intel PL1={pl1} PL2={pl2}");
         intel_power_limits(&self.powercap, pl1, pl2, self.intel)
     }
-    fn intel_undervolt(&mut self, core_mv: i32, cache_mv: i32) -> HubResult<String> {
-        apply_undervolt(&self.msr, self.intel, core_mv, cache_mv)
+    fn undervolt_kind(&self) -> Option<victus_core::UndervoltKind> { self.undervolt_kind }
+    fn undervolt(&mut self, core_mv: i32, cache_mv: i32) -> HubResult<String> {
+        if self.undervolt_kind == Some(victus_core::UndervoltKind::Amd) { return victus_hw::apply_curve_offset(&self.ryzenadj, core_mv); }
+        apply_undervolt(&self.msr, self.undervolt_kind.is_some(), core_mv, cache_mv)
     }
     fn cpu_frequency(&mut self, minimum: i32, maximum: i32) -> HubResult<String> {
         apply_limits(&self.cpufreq, minimum, maximum)

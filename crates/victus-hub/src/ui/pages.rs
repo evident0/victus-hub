@@ -2,7 +2,7 @@
 
 use gtk4::prelude::*;
 use gtk4::{Align, Box, Button, DrawingArea, DropDown, Entry, Grid, Label, ListBox, Orientation, Scale, SelectionMode, SpinButton, Stack, Switch};
-use victus_core::{effects_for_zone_count, ExtraSensor, PROGRAM_VERSION};
+use victus_core::{effects_for_zone_count, UndervoltKind, CURVE_OFFSET_MIN, ExtraSensor, PROGRAM_VERSION};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -261,7 +261,7 @@ pub fn build(model: &crate::Model) -> Built {
     stack.set_hexpand(true);
     stack.set_vexpand(true);
     let (home_page, home) = home(model);
-    let (power_page, power) = power(model.host.intel);
+    let (power_page, power) = power(model.host.intel, model.host.undervolt_kind);
     let (fans_page, fans) = fans(&model.host);
     let (keyboard_page, keyboard) = keyboard(model.zones, model.host.keyboard_white);
     let (sensors_page, sensors) = sensors();
@@ -453,7 +453,8 @@ fn light_jump() -> (Button, Label, DrawingArea) {
     (button, sub, mini)
 }
 
-fn power(intel: bool) -> (Box, Power) {
+fn power(intel: bool, undervolt: Option<UndervoltKind>) -> (Box, Power) {
+    let amd_undervolt = undervolt == Some(UndervoltKind::Amd);
     let page = column();
     let (head_row, _, head_status) = head("Power");
     head_status.set_max_width_chars(54);
@@ -519,11 +520,15 @@ fn power(intel: bool) -> (Box, Power) {
     freq_wrap.append(&freq_sliders);
     freq_wrap.append(&freq_note);
     page.append(&freq_wrap);
-    let uv_core = slider("Core offset", -250.0, 0.0, 1.0);
+    let uv_core = if amd_undervolt { slider("Curve offset", f64::from(CURVE_OFFSET_MIN), 0.0, 1.0) } else { slider("Core offset", -250.0, 0.0, 1.0) };
     let uv_cache = slider("Cache offset", -250.0, 0.0, 1.0);
     let uv_apply = accent("Apply undervolt");
     let uv_status = Label::new(None);
-    uv_status.set_text("Intel core/cache offsets. Set both to 0 mV to reset. Requires the msr kernel module and firmware voltage-control support. Saved offsets are applied only when you click Apply undervolt.");
+    uv_status.set_text(if amd_undervolt {
+        "Lowers the voltage of all cores (Curve Optimizer). 0 is normal. Start small: too low crashes the laptop."
+    } else {
+        "Lowers the CPU's voltage. 0 mV is normal. Needs the msr kernel module. Too low crashes the laptop."
+    });
     uv_status.add_css_class("sub");
     uv_status.set_halign(Align::Start);
     uv_status.set_xalign(0.0);
@@ -536,7 +541,8 @@ fn power(intel: bool) -> (Box, Power) {
     uv_wrap.append(&uv_cache.row);
     uv_wrap.append(&uv_apply);
     uv_wrap.append(&uv_status);
-    uv_wrap.set_visible(intel);
+    uv_cache.row.set_visible(!amd_undervolt);
+    uv_wrap.set_visible(undervolt.is_some());
     page.append(&uv_wrap);
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);

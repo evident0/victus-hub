@@ -4,7 +4,7 @@ use std::time::Instant;
 use victus_core::{
     config_from_value, format_sensors_response, format_status, lighting_from_value, match_request, parse_ints,
     parse_json_object, power_from_value, unknown_sensor_keys, validate_frequency, validate_intel_power,
-    validate_ryzenadj, validate_shortcut, validate_undervolt, HubError, HubResult, SensorSnapshot, valid_battery_limit, GPU_POWER_LEVELS, POWER_GAIN_MAX_W,
+    validate_ryzenadj, validate_shortcut, validate_undervolt, validate_curve_offset, UndervoltKind, HubError, HubResult, SensorSnapshot, valid_battery_limit, GPU_POWER_LEVELS, POWER_GAIN_MAX_W,
 };
 
 use crate::auth::Peer;
@@ -85,11 +85,10 @@ fn handle<P: Platform>(runtime: &mut Runtime<P>, peer: &Peer, prefix: &str, body
             validate_intel_power(values[0], values[1])?;
             Ok(ok(&runtime.platform.intel_power(values[0], values[1])?))
         }
-        "intel-undervolt\t" => {
-            let values = parse_ints(body, 2, "expected 2 integers (core, cache in mV)")?;
-            validate_undervolt(values[0], values[1])?;
-            let message = runtime.platform.intel_undervolt(values[0], values[1])?;
-            Ok(ok(&runtime.note_undervolt(values[0], values[1], &message, Instant::now())))
+        "intel-undervolt\t" | "amd-undervolt\t" => {
+            let (core, cache) = undervolt_values(prefix, body, runtime.platform.undervolt_kind())?;
+            let message = runtime.platform.undervolt(core, cache)?;
+            Ok(ok(&runtime.note_undervolt(core, cache, &message, Instant::now())))
         }
         "intel-undervolt-keep" => Ok(ok(&runtime.keep_undervolt()?)),
         "intel-undervolt-revert" => {
@@ -188,12 +187,11 @@ pub fn dispatch_with_workers<P: Platform>(
                 runtime.lock().expect("runtime lock").remember_cpu_frequency(limits);
                 Ok(Some(ok("cpu-frequency-config")))
             }
-            "intel-undervolt\t" => {
-                let values = parse_ints(body, 2, "expected 2 integers (core, cache in mV)")?;
-                validate_undervolt(values[0], values[1])?;
+            "intel-undervolt\t" | "amd-undervolt\t" => {
                 let mut worker = commands.lock().expect("command worker");
-                let message = worker.intel_undervolt(values[0], values[1])?;
-                let message = runtime.lock().expect("runtime lock").note_undervolt(values[0], values[1], &message, Instant::now());
+                let (core, cache) = undervolt_values(prefix, body, worker.undervolt_kind())?;
+                let message = worker.undervolt(core, cache)?;
+                let message = runtime.lock().expect("runtime lock").note_undervolt(core, cache, &message, Instant::now());
                 Ok(Some(ok(&message)))
             }
             "intel-undervolt-revert" => {
@@ -279,6 +277,21 @@ fn program_shortcut<P: Platform>(runtime: &mut Runtime<P>, peer: &Peer, body: &s
     let (mods, key) = validate_shortcut(&mods, key)?;
     runtime.shortcuts.set(peer.uid, &mods, key)?;
     Ok(ok("program-shortcut"))
+}
+
+/// The offsets of an undervolt request, which must be the one for this processor.
+fn undervolt_values(prefix: &str, body: &str, kind: Option<UndervoltKind>) -> HubResult<(i32, i32)> {
+    let (wanted, values) = if prefix.starts_with("amd") {
+        let offset = one_int(body, "curve offset")?;
+        validate_curve_offset(offset)?;
+        (UndervoltKind::Amd, (offset, 0))
+    } else {
+        let values = parse_ints(body, 2, "expected 2 integers (core, cache in mV)")?;
+        validate_undervolt(values[0], values[1])?;
+        (UndervoltKind::Intel, (values[0], values[1]))
+    };
+    if kind != Some(wanted) { return Err(HubError::new("this processor cannot be undervolted that way")); }
+    Ok(values)
 }
 
 fn sensors<P: Platform>(runtime: &mut Runtime<P>, body: &str) -> HubResult<String> {

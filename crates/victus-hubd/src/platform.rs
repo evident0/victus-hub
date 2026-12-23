@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use victus_core::{CpuPowerSample, HubError, HubResult, KeySpot, SensorSnapshot};
+use victus_core::{UndervoltKind, CpuPowerSample, HubError, HubResult, KeySpot, SensorSnapshot};
 
 /// Hardware side effects. The daemon passes this in; tests use [`FakePlatform`].
 pub trait Platform: Send {
@@ -34,7 +34,9 @@ pub trait Platform: Send {
     fn temps(&mut self, disable_nvidia: bool) -> HubResult<(Option<f64>, Option<f64>)>;
     fn ryzenadj(&mut self, stapm: i32, fast: i32, slow: i32, tctl: i32) -> HubResult<String>;
     fn intel_power(&mut self, pl1: i32, pl2: i32) -> HubResult<String>;
-    fn intel_undervolt(&mut self, core_mv: i32, cache_mv: i32) -> HubResult<String>;
+    /// Lower the CPU's voltage. On AMD, `core_mv` is the curve offset instead.
+    fn undervolt(&mut self, core_mv: i32, cache_mv: i32) -> HubResult<String>;
+    fn undervolt_kind(&self) -> Option<UndervoltKind> { None }
     fn cpu_frequency(&mut self, minimum: i32, maximum: i32) -> HubResult<String>;
     fn intel_cpu(&self) -> bool;
     fn profile_index(&self) -> Option<i32>;
@@ -70,6 +72,7 @@ pub struct FakePlatform {
     pub profile: Option<i32>,
     pub ac: Option<bool>,
     pub intel: bool,
+    pub undervolt_kind: Option<UndervoltKind>,
     pub idle: f64,
     pub pwm_pct: Option<f64>,
     pub sensors_snap: SensorSnapshot,
@@ -98,6 +101,7 @@ impl Default for FakePlatform {
             profile: Some(1),
             ac: Some(true),
             intel: false,
+            undervolt_kind: Some(UndervoltKind::Intel),
             idle: -1.0,
             pwm_pct: Some(20.0),
             sensors_snap: SensorSnapshot::default(),
@@ -191,7 +195,8 @@ impl Platform for FakePlatform {
         self.log.push(format!("intel-power {pl1} {pl2}"));
         Ok("intel-power".into())
     }
-    fn intel_undervolt(&mut self, core_mv: i32, cache_mv: i32) -> HubResult<String> {
+    fn undervolt_kind(&self) -> Option<UndervoltKind> { self.undervolt_kind }
+    fn undervolt(&mut self, core_mv: i32, cache_mv: i32) -> HubResult<String> {
         self.opened_msr = true;
         self.log.push(format!("undervolt {core_mv} {cache_mv}"));
         Ok("undervolt".into())

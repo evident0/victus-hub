@@ -40,7 +40,7 @@ use std::os::unix::process::CommandExt;
 use std::os::fd::{AsFd, AsRawFd};
 use std::time::{Duration, Instant};
 
-use victus_core::{ryzenadj_args, validate_ryzenadj, HubError, HubResult};
+use victus_core::{curve_offset_arg, validate_curve_offset, ryzenadj_args, validate_ryzenadj, HubError, HubResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutput {
@@ -144,6 +144,18 @@ pub fn apply_ryzenadj(program: &Path, stapm: i32, fast: i32, slow: i32, tctl: i3
         format!("{} exited with {}", program.display(), output.status)
     };
     Err(HubError::new(message))
+}
+
+/// Set the Curve Optimizer offset of all cores.
+pub fn apply_curve_offset(program: &Path, offset: i32) -> HubResult<String> {
+    validate_curve_offset(offset)?;
+    let output = run_command(program, &[curve_offset_arg(offset)])?;
+    if output.status == 0 { return Ok(format!("Curve offset {offset} accepted")); }
+    let text = format!("{} {}", output.stdout.trim(), output.stderr.trim());
+    if text.contains("rejected by SMU") || text.contains("is not supported on this") {
+        return Err(HubError::new("This processor does not accept a curve offset"));
+    }
+    Err(HubError::new(text.trim()))
 }
 
 pub fn find_executable(explicit: Option<&Path>, candidates: &[PathBufRef<'_>]) -> Option<std::path::PathBuf> {

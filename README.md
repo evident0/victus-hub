@@ -48,14 +48,19 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
 - **Battery limit** (in Settings) — stop charging at 50 to 95 % while the laptop is on. Shown
   where the firmware can stop charging. The daemon does the watching, so the
   battery charges normally again when it stops, and while the laptop is off.
-- **Intel undervolt** — core and cache voltage offsets below the frequency
-  controls, from -250 to 0 mV. Requires the `msr` kernel module
-  (`sudo modprobe msr`) and unlocked firmware voltage control. Apply errors
-  are shown in the panel; successful offsets are saved but only applied on
-  clicking **Apply undervolt**. Set both offsets to 0 mV to reset them.
-  They are written again after sleep, but never at startup, so that offsets
-  which crash the laptop are gone after a restart.
-  An offset below -50 mV is first tried for 60 seconds and taken back unless
+- **Undervolt** — below the frequency controls, shown only on processors whose
+  maker left it open:
+  - Intel: core and cache offsets from -250 to 0 mV. Not on Core Ultra, nor on
+    12th to 14th generation models other than HX, HK and K. Requires the `msr`
+    kernel module (`sudo modprobe msr`).
+  - AMD: one Curve Optimizer offset for all cores, from -30 to 0. Zen 3 and newer
+    Ryzen 9 and HX models. Requires `ryzenadj`.
+
+  The laptop's firmware can still refuse it, or on AMD accept it without effect.
+  Offsets are saved but only applied on clicking **Apply undervolt**; 0 resets
+  them. They are written again after sleep, but never at startup, so that offsets
+  which crash the laptop are gone after a restart. An Intel offset below -50 mV,
+  and any lower AMD offset, is first tried for 60 seconds and taken back unless
   you choose **Keep**.
 - **Sensors** — live CPU/GPU temperatures, fan RPM, power draw, and
   utilization.

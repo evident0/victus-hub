@@ -96,9 +96,11 @@ fn wire_home(session: &Rc<Session>) {
 }
 
 fn wire_power(session: &Rc<Session>) {
+    // A curve offset has no unit.
+    let core_unit = if session.model.borrow().host.undervolt_kind == Some(victus_core::UndervoltKind::Amd) { "" } else { "mV" };
     for (slider, unit) in [(&session.built.power.stapm, "W"), (&session.built.power.fast, "W"), (&session.built.power.slow, "W"),
         (&session.built.power.tctl, "°C"), (&session.built.power.reapply, "s"), (&session.built.power.freq_min, "MHz"),
-        (&session.built.power.freq_max, "MHz"), (&session.built.power.uv_core, "mV"), (&session.built.power.uv_cache, "mV")] {
+        (&session.built.power.freq_max, "MHz"), (&session.built.power.uv_core, core_unit), (&session.built.power.uv_cache, "mV")] {
         bind_power_label(session, slider, unit);
         let weak = Rc::downgrade(session);
         slider.scale.connect_value_changed(move |_| {

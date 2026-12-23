@@ -7,7 +7,7 @@ use victus_core::{
     active_curve_drives_fans, battery_should_hold, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action, key_frames,
     lighting_to_value, normalize_lighting_settings, step_brightness_settings, step_effect_settings, step_increment,
     FanConfig, fan_mode_steps, profile_index, FanController, FanMode, MaxTimer, FanEnable, FanIo, HardwareAction, HubError, HubResult, LightingSettings, PowerPolicy, RgbColor,
-    ANIM_INTERVAL_MS, STATIC_INTERVAL_MS, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS,
+    ANIM_INTERVAL_MS, STATIC_INTERVAL_MS, UndervoltKind, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS,
 };
 
 use crate::binds::ProgramShortcuts;
@@ -471,7 +471,7 @@ impl<P: Platform> Runtime<P> {
         // Firmware may set the voltage back to stock while asleep. Offsets that
         // were still on trial are not brought back.
         if self.undervolt_trial.take().is_some() || self.undervolt != (0, 0) {
-            if let Err(error) = self.platform.intel_undervolt(self.undervolt.0, self.undervolt.1) {
+            if let Err(error) = self.platform.undervolt(self.undervolt.0, self.undervolt.1) {
                 log::error!("resume: undervolt restore failed: {error}");
             }
         }
@@ -481,7 +481,7 @@ impl<P: Platform> Runtime<P> {
     /// if they freeze the desktop, nobody can take them back by hand. Returns
     /// the reply for the user.
     pub fn note_undervolt(&mut self, core: i32, cache: i32, message: &str, now: Instant) -> String {
-        if victus_core::undervolt_needs_trial(self.undervolt, (core, cache)) {
+        if victus_core::undervolt_needs_trial(self.platform.undervolt_kind().unwrap_or(UndervoltKind::Intel), self.undervolt, (core, cache)) {
             self.undervolt_trial = Some(((core, cache), now + Duration::from_secs(UNDERVOLT_TRIAL_SECONDS)));
             return format!("{UNDERVOLT_TRIAL}{message}; it ends in {UNDERVOLT_TRIAL_SECONDS} s unless kept (intel-undervolt-keep)");
         }
@@ -494,7 +494,7 @@ impl<P: Platform> Runtime<P> {
         let (offsets, _) = self.undervolt_trial.take()
             .ok_or_else(|| victus_core::HubError::new("the undervolt trial is over; the previous offsets are back"))?;
         self.undervolt = offsets;
-        Ok(format!("Intel undervolt kept: core {} mV, cache {} mV", offsets.0, offsets.1))
+        Ok(format!("Undervolt kept: {}", victus_core::undervolt_text(self.platform.undervolt_kind().unwrap_or(UndervoltKind::Intel), offsets.0, offsets.1)))
     }
 
     /// The offsets to go back to when a trial has run out, or `None`.
@@ -507,7 +507,7 @@ impl<P: Platform> Runtime<P> {
     pub fn revert_undervolt(&mut self, platform: &mut P, now: Instant) -> HubResult<String> {
         let Some((offsets, _)) = self.undervolt_trial else { return Ok("no undervolt trial is running".into()) };
         self.undervolt_trial = Some((offsets, now + Duration::from_secs(5)));
-        let message = platform.intel_undervolt(self.undervolt.0, self.undervolt.1)?;
+        let message = platform.undervolt(self.undervolt.0, self.undervolt.1)?;
         self.undervolt_trial = None;
         Ok(message)
     }
@@ -515,7 +515,7 @@ impl<P: Platform> Runtime<P> {
     /// At exit nobody is left to end a trial.
     pub fn finish_undervolt(&mut self) {
         if self.undervolt_trial.take().is_some()
-            && let Err(error) = self.platform.intel_undervolt(self.undervolt.0, self.undervolt.1) {
+            && let Err(error) = self.platform.undervolt(self.undervolt.0, self.undervolt.1) {
             log::error!("undervolt trial could not be ended: {error}");
         }
     }

@@ -115,6 +115,7 @@ pub struct HostView {
     /// The GPU has a fan of its own.
     pub separate_fans: bool,
     pub undervolt: (i32, i32),
+    pub undervolt_kind: Option<victus_core::UndervoltKind>,
 }
 
 impl Default for HostView {
@@ -140,6 +141,7 @@ impl Default for HostView {
             battery_limit: false,
             separate_fans: false,
             undervolt: (0, 0),
+            undervolt_kind: None,
         }
     }
 }

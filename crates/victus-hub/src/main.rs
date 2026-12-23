@@ -46,7 +46,9 @@ fn zone_count(offline: bool) -> i32 {
 
 fn fill_host(model: &mut victus_hub::Model, offline: bool) {
     let host = &mut model.host;
-    host.intel = std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|text| text.contains("GenuineIntel"));
+    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    host.intel = cpuinfo.contains("GenuineIntel");
+    host.undervolt_kind = victus_core::undervolt_kind(&cpuinfo);
     host.product = std::fs::read_to_string("/sys/class/dmi/id/product_name")
         .ok()
         .map(|text| text.trim().to_owned())
