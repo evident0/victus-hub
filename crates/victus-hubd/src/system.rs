@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use victus_core::{
     keys_to_value, profile_index_for_name, tuned_profile_for, CpuPowerSample, HubError, HubResult, KeySpot, RgbColor,
-    SensorSnapshot, PROFILE_KEYS,
+    SensorSnapshot, PROFILE_KEYS, PROFILE_LABELS, PROFILE_WARNING,
 };
 use victus_hw::{
     amd_or_nouveau_temp_c, apply_limits, apply_ryzenadj, apply_undervolt, cpu_temp_c, detect_capabilities, dgpu_suspended,
@@ -32,6 +32,7 @@ pub struct SysPlatform {
     cpufreq: PathBuf,
     powercap: PathBuf,
     power_supply: PathBuf,
+    platform_profiles: PathBuf,
     tuned_active: PathBuf,
     ryzenadj: PathBuf,
     msr: PathBuf,
@@ -71,6 +72,7 @@ impl SysPlatform {
             cpufreq: PathBuf::from("/sys/devices/system/cpu/cpufreq"),
             powercap: PathBuf::from("/sys/class/powercap"),
             power_supply: PathBuf::from("/sys/class/power_supply"),
+            platform_profiles: PathBuf::from("/sys/class/platform-profile"),
             tuned_active: PathBuf::from("/etc/tuned/active_profile"),
             ryzenadj: find_executable(None, &[PathBufRef(Path::new("/usr/local/bin/ryzenadj")), PathBufRef(Path::new("/usr/bin/ryzenadj"))])
                 .unwrap_or_else(|| PathBuf::from("/usr/local/bin/ryzenadj")),
@@ -196,6 +198,35 @@ impl SysPlatform {
             self.fill_from_smi(&mut fields, missing_temp, missing_util, missing_power);
         }
         fields
+    }
+
+    /// Ask for a profile the way the desktop does. `Ok` means that the service
+    /// or tool accepted it, not that the firmware did.
+    fn request_profile(&mut self, index: i32) -> HubResult<String> {
+        // The service is the desktop's own slider. Behind it, tuned-ppd turns
+        // the three names into the profiles this distribution chose.
+        if let Ok(bus) = gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>) {
+            match set_bus_profile(&bus, index) {
+                Some(Ok(label)) => return Ok(label),
+                Some(Err(error)) => log::warn!("power profile service refused, trying the command line: {error}"),
+                None => {}
+            }
+        }
+        let tuned = find_executable(None, &[PathBufRef(Path::new("/usr/sbin/tuned-adm")), PathBufRef(Path::new("/usr/bin/tuned-adm"))]);
+        let ppctl = find_executable(None, &[PathBufRef(Path::new("/usr/bin/powerprofilesctl"))]);
+        let names = if let Some(tuned) = &tuned {
+            let output = victus_hw::run_command(tuned, &["list".into()])?;
+            victus_core::parse_tuned_list(&output.stdout)
+        } else {
+            Vec::new()
+        };
+        let (program, args, label) = profile_command(index, tuned.as_deref(), &names, ppctl.as_deref())?;
+        let output = victus_hw::run_command(&program, &args)?;
+        if output.status != 0 {
+            let message = if output.stderr.trim().is_empty() { output.stdout.trim() } else { output.stderr.trim() };
+            return Err(HubError::new(if message.is_empty() { "profile command failed".into() } else { message.to_owned() }));
+        }
+        Ok(label)
     }
 
     /// End the NVML session unless that would wake a sleeping GPU. Returns
@@ -369,30 +400,17 @@ impl Platform for SysPlatform {
         if let Some(cache) = &self.profile_cache { cache.store(index, Ordering::Relaxed); }
     }
     fn apply_profile(&mut self, index: i32) -> HubResult<String> {
-        // The service is the desktop's own slider. Behind it, tuned-ppd turns
-        // the three names into the profiles this distribution chose.
-        if let Ok(bus) = gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>) {
-            match set_bus_profile(&bus, index) {
-                Some(Ok(label)) => return Ok(label),
-                Some(Err(error)) => log::warn!("power profile service refused, trying the command line: {error}"),
-                None => {}
-            }
+        let label = self.request_profile(index)?;
+        // TuneD may still be working when it answers.
+        for attempt in 0..10 {
+            if attempt > 0 { std::thread::sleep(Duration::from_millis(100)); }
+            if firmware_profile_mismatch(&self.platform_profiles, index).is_none() { return Ok(label); }
         }
-        let tuned = find_executable(None, &[PathBufRef(Path::new("/usr/sbin/tuned-adm")), PathBufRef(Path::new("/usr/bin/tuned-adm"))]);
-        let ppctl = find_executable(None, &[PathBufRef(Path::new("/usr/bin/powerprofilesctl"))]);
-        let names = if let Some(tuned) = &tuned {
-            let output = victus_hw::run_command(tuned, &["list".into()])?;
-            victus_core::parse_tuned_list(&output.stdout)
-        } else {
-            Vec::new()
-        };
-        let (program, args, label) = profile_command(index, tuned.as_deref(), &names, ppctl.as_deref())?;
-        let output = victus_hw::run_command(&program, &args)?;
-        if output.status != 0 {
-            let message = if output.stderr.trim().is_empty() { output.stdout.trim() } else { output.stderr.trim() };
-            return Err(HubError::new(if message.is_empty() { "profile command failed".into() } else { message.to_owned() }));
-        }
-        Ok(label)
+        let Some(kept) = firmware_profile_mismatch(&self.platform_profiles, index) else { return Ok(label) };
+        let wanted = PROFILE_LABELS[victus_core::clamp_profile(index) as usize];
+        let warning = format!("{PROFILE_WARNING}the system switched to {wanted}, but the laptop's firmware stayed on \"{kept}\"");
+        log::error!("{warning}");
+        Ok(warning)
     }
     fn ac_online(&self) -> Option<bool> {
         ac_online(&self.power_supply)
@@ -477,6 +495,26 @@ pub fn read_system_profile(tuned_active: &Path) -> Option<i32> {
         }
     }
     None
+}
+
+/// The firmware mode hp-wmi reports, when it is not the one asked for. TuneD and
+/// amd-pmf both answer "done" when the HP firmware has refused, so ask the HP
+/// driver itself. `None` also when that cannot be told: no such driver, a mode
+/// this laptop does not offer, or a name with no counterpart here.
+pub fn firmware_profile_mismatch(class: &Path, index: i32) -> Option<String> {
+    let driver = std::fs::read_dir(class).ok()?.flatten().map(|entry| entry.path())
+        .find(|path| read_text(&path.join("name")).as_deref() == Some("hp-wmi"))?;
+    let mode = |name: &str| match name {
+        "low-power" | "quiet" | "cool" => Some(0),
+        "balanced" => Some(1),
+        "performance" => Some(2),
+        _ => None,
+    };
+    let choices = read_text(&driver.join("choices"))?;
+    let index = victus_core::clamp_profile(index);
+    if !choices.split_whitespace().any(|name| mode(name) == Some(index)) { return None; }
+    let current = read_text(&driver.join("profile"))?;
+    (mode(&current)? != index).then_some(current)
 }
 
 /// Both names the power-profiles service answers to, with their object paths.

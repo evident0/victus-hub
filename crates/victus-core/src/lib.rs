@@ -57,7 +57,7 @@ pub use power::{
 };
 pub use profiles::{
     clamp_profile, parse_tuned_active, parse_tuned_list, profile_index_for_name, tuned_candidates,
-    tuned_profile_for, PROFILE_KEYS, PROFILE_LABELS,
+    tuned_profile_for, PROFILE_KEYS, PROFILE_LABELS, PROFILE_WARNING,
 };
 pub use protocol::{
     format_sensors_response, format_status, match_request, parse_cpu_power_response, parse_ints, parse_json_object,

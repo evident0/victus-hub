@@ -154,3 +154,32 @@ fn a_running_power_profiles_service_is_asked_before_tuned() {
     drop(bus);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_profile_the_firmware_refused_is_noticed() {
+    let root = offline_scratch("firmware-profile");
+    let check = |index| firmware_profile_mismatch(&root, index);
+    assert_eq!(check(2), None);
+    // amd-pmf accepts every profile and changes nothing.
+    for (dir, name, choices, profile) in [
+        ("platform-profile-0", "amd-pmf", "low-power balanced performance", "performance"),
+        ("platform-profile-1", "hp-wmi", "cool balanced performance", "balanced"),
+    ] {
+        let dir = root.join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in [("name", name), ("choices", choices), ("profile", profile)] { std::fs::write(dir.join(file), format!("{text}\n")).unwrap(); }
+    }
+    assert_eq!(check(2).as_deref(), Some("balanced"));
+    assert_eq!(check(0).as_deref(), Some("balanced"));
+    assert_eq!(check(1), None);
+    let hp = root.join("platform-profile-1");
+    std::fs::write(hp.join("profile"), "cool\n").unwrap();
+    assert_eq!(check(0), None);
+    std::fs::write(hp.join("profile"), "custom\n").unwrap();
+    assert_eq!(check(0), None);
+    // A mode this laptop does not have cannot have been refused.
+    std::fs::write(hp.join("choices"), "balanced performance\n").unwrap();
+    std::fs::write(hp.join("profile"), "balanced\n").unwrap();
+    assert_eq!(check(0), None);
+    let _ = std::fs::remove_dir_all(root);
+}

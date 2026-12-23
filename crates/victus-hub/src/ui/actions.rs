@@ -245,7 +245,11 @@ pub(super) fn submit_control(session: &Session, request: String, kind: ControlRe
 
 pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Result<String, String>) {
     let success = result.is_ok();
-    session.model.borrow_mut().status = result.as_ref().err().cloned().unwrap_or_default();
+    session.model.borrow_mut().status = match &result {
+        Err(error) => error.clone(),
+        Ok(message) if message.starts_with(victus_core::PROFILE_WARNING) => message.clone(),
+        Ok(_) => String::new(),
+    };
     match kind {
         ControlRequest::Profile(index) => {
             session.profile_busy.set(false);
