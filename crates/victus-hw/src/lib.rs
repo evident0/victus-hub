@@ -7,6 +7,7 @@
 #![allow(clippy::module_name_repetitions, clippy::doc_markdown, clippy::too_many_arguments)]
 
 mod cpufreq;
+mod gpu_clients;
 pub mod hid;
 mod lm;
 mod nvidia;
@@ -17,6 +18,7 @@ mod sysfs;
 mod undervolt;
 
 pub use cpufreq::{apply_limits, read_policies, FrequencyPolicy};
+pub use gpu_clients::{gpu_can_sleep, GpuClients};
 pub use nvidia::{
     amd_or_nouveau_temp_c, note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv, read_smi_line,
     runtime_suspended, smi_due, Nvml, NvidiaFields, SmiBackoff,

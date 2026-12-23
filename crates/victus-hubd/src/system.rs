@@ -14,9 +14,9 @@ use victus_core::{
 };
 use victus_hw::{
     amd_or_nouveau_temp_c, apply_limits, apply_ryzenadj, apply_undervolt, cpu_temp_c, detect_capabilities, dgpu_suspended,
-    find_executable, find_hwmon, intel_power_limits, keyboard_led_names, keyboard_zone_count, manual_fan_supported,
+    find_executable, find_hwmon, gpu_can_sleep, intel_power_limits, keyboard_led_names, keyboard_zone_count, manual_fan_supported,
     note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv, read_pwm_percent, read_smi_line, read_text, smi_due,
-    write_gpu_mux, write_led_color, write_pwm, write_pwm_enable, write_sysfs, Nvml, NvidiaFields, PathBufRef, PerKeyKeyboard, RaplSampler,
+    write_gpu_mux, write_led_color, write_pwm, write_pwm_enable, write_sysfs, GpuClients, Nvml, NvidiaFields, PathBufRef, PerKeyKeyboard, RaplSampler,
     SensorSampler, SmiBackoff,
 };
 
@@ -51,6 +51,7 @@ pub struct SysPlatform {
     sensors: SensorSampler,
     rapl: RaplSampler,
     nvml: Option<Nvml>,
+    gpu_clients: GpuClients,
     smi_backoff: SmiBackoff,
     smi_path: PathBuf,
     started: Instant,
@@ -89,6 +90,7 @@ impl SysPlatform {
             sensors: SensorSampler::default(),
             rapl: RaplSampler::default(),
             nvml: None,
+            gpu_clients: GpuClients::new("/proc"),
             smi_backoff: SmiBackoff::default(),
             smi_path: PathBuf::from("/usr/bin/nvidia-smi"),
             started: Instant::now(),
@@ -148,6 +150,10 @@ impl SysPlatform {
         // Asleep: keep the session as it is. Ending it would wake the GPU.
         if dgpu_suspended(self.dgpu_status.as_deref()) { return NvidiaFields::default(); }
         if let Some(monitor) = &self.gpu_monitor { return monitor.snapshot(); }
+        if gpu_can_sleep(self.dgpu_status.as_deref()) && !self.gpu_clients.in_use(Instant::now()) {
+            self.try_release_gpu();
+            return NvidiaFields { idle: true, ..NvidiaFields::default() };
+        }
         let mut fields = NvidiaFields::default();
         if temperature {
             if let Some(temp) = nvidia_hwmon_temp_c(&self.hwmon_class) {
@@ -441,7 +447,8 @@ impl Platform for SysPlatform {
         self.try_release_gpu();
     }
     fn gpu_asleep(&self, disable_nvidia: bool) -> bool {
-        self.nvidia_present && (disable_nvidia || dgpu_suspended(self.dgpu_status.as_deref()))
+        self.nvidia_present && (disable_nvidia || dgpu_suspended(self.dgpu_status.as_deref())
+            || self.gpu_monitor.as_ref().is_some_and(|monitor| monitor.snapshot().idle))
     }
     fn gpu_policy(&self, fan: bool, disabled: bool, suspended: bool) {
         if let Some(monitor) = &self.gpu_monitor { monitor.policy(fan, disabled, suspended); }

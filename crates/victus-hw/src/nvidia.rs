@@ -6,6 +6,8 @@ use crate::sysfs::{hwmon_dirs, read_int, read_text};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NvidiaFields {
+    /// Not measured on purpose: no program uses the GPU and it may fall asleep.
+    pub idle: bool,
     pub temp_c: Option<f64>,
     pub temp_source: String,
     pub power_w: Option<f64>,
@@ -17,6 +19,7 @@ pub struct NvidiaFields {
 impl Default for NvidiaFields {
     fn default() -> Self {
         Self {
+            idle: false,
             temp_c: None,
             temp_source: String::new(),
             power_w: None,

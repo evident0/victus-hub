@@ -385,6 +385,13 @@ fn fill_gpu(
         return;
     }
     let fields = gpu.cloned().unwrap_or_default();
+    if fields.idle {
+        let idle = SensorReading::with_source("Idle", "no program is using the dGPU (not queried, so it can sleep)");
+        if wanted("gpu-temp") { snap.gpu_temp = idle.clone(); }
+        if wanted("gpu-power") { snap.gpu_power = idle.clone(); }
+        if wanted("gpu-usage") { snap.gpu_usage = idle; }
+        return;
+    }
     if wanted("gpu-temp") {
         match fields.temp_c.or_else(|| nvidia_hwmon_temp_c(hwmon_class)) {
             Some(temp) => {
