@@ -81,9 +81,15 @@ pub fn keyboard_led_names(zone_count: i32) -> Vec<&'static str> {
     }
 }
 
+/// Writing a colour already repaints the LED at its current brightness, so the
+/// brightness file is only touched when it holds another value.
 pub fn write_led_color(led: &Path, red: u8, green: u8, blue: u8, brightness: i32) -> HubResult<String> {
     write_sysfs(&led.join("multi_intensity"), &format!("{red} {green} {blue}"))?;
-    write_sysfs(&led.join("brightness"), &brightness.clamp(0, 255).to_string())?;
+    let level = i64::from(brightness.clamp(0, 255));
+    let file = led.join("brightness");
+    if read_int(&file) != Some(level) {
+        write_sysfs(&file, &level.to_string())?;
+    }
     Ok(led.display().to_string())
 }
 

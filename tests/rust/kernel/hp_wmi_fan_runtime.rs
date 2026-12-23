@@ -31,7 +31,7 @@ fn ident_at(line: &str, name: &str) -> Option<usize> {
     None
 }
 
-fn extract_function(source: &str, name: &str) -> String {
+pub(super) fn extract_function(source: &str, name: &str) -> String {
     let mut search_from = 0;
     while search_from < source.len() {
         let line_start = if search_from == 0 && source.starts_with("static ") {
@@ -104,7 +104,7 @@ fn extract_struct(source: &str, name: &str) -> String {
     panic!("missing struct {name}");
 }
 
-fn run_c(source: &str) {
+pub(super) fn run_c(source: &str) {
     if !cc_ready() {
         eprintln!("cc is missing; skipped C harness");
         return;

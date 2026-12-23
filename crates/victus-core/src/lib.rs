@@ -94,6 +94,10 @@ pub fn offline_scratch(label: &str) -> PathBuf {
 mod script_tests;
 
 #[cfg(test)]
+#[path = "../../../tests/rust/kernel/hp_kbd_rgb.rs"]
+mod hp_kbd_rgb_tests;
+
+#[cfg(test)]
 #[path = "../../../tests/rust/kernel/hp_wmi_boards.rs"]
 mod hp_wmi_boards_tests;
 

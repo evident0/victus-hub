@@ -20,6 +20,7 @@
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/timekeeping.h>
 #include <linux/types.h>
 #include <linux/wmi.h>
 
@@ -37,6 +38,13 @@ MODULE_LICENSE("GPL");
 #define HPWMI_BACKLIGHT_SET_ON_QUERY 0xE4
 #define HPWMI_HARDWARE_QUERY 0x04
 #define HPWMI_RET_INVALID_PARAMETERS 0x05
+
+/*
+ * Effects repaint many times a second. Reuse the last colour table that long
+ * instead of reading it back for every write. Boot time also counts suspend,
+ * so a resume always starts from a fresh read.
+ */
+#define HP_COLOR_TABLE_MAX_AGE_SECS 5
 
 
 enum hp_keyboard_type {
@@ -82,6 +90,7 @@ struct bios_return {
 struct hp_kbd_led_priv {
 	unsigned int zone;
 	enum led_brightness last_brightness;
+	bool brightness_known;
 };
 
 struct hp_kbd_rgb_state {
@@ -93,6 +102,11 @@ struct hp_kbd_rgb_state {
 };
 
 static DEFINE_MUTEX(hp_kbd_wmi_mutex);
+/* Protects the LED state and the cached colour table. */
+static DEFINE_MUTEX(hp_kbd_state_lock);
+static u8 cached_table[HP_COLOR_TABLE_SIZE];
+static bool cached_table_valid;
+static time64_t cached_table_at;
 static bool zero_insize_support;
 static bool zero_insize;
 module_param(zero_insize, bool, 0444);
@@ -192,40 +206,47 @@ static int hp_kbd_backlight_get_color_table(u8 color_table[HP_COLOR_TABLE_SIZE])
 				     insize, HP_COLOR_TABLE_SIZE);
 }
 
-static int hp_kbd_backlight_set_rgb_color(unsigned int zone, int red, int green,
-					  int blue)
+/* Write every zone's current colour, if the firmware does not have it yet. */
+static int hp_kbd_backlight_paint(void)
 {
-	u8 color_table[HP_COLOR_TABLE_SIZE];
-	int ret;
+	u8 color_table[HP_COLOR_TABLE_SIZE], sent[HP_COLOR_TABLE_SIZE];
+	time64_t now = ktime_get_boottime_seconds();
+	int slots = hp_kbd_rgb.zone_count == 1 ? HP_COLOR_TABLE_ZONE_SLOTS :
+						 hp_kbd_rgb.zone_count;
+	int ret, slot, i;
 
-	if (zone >= hp_kbd_rgb.zone_count)
-		return -EINVAL;
-
-	ret = hp_kbd_backlight_get_color_table(color_table);
-	if (ret)
-		return ret;
-
-	if (hp_kbd_rgb.zone_count == 1) {
-		int slot;
-
-		for (slot = 0; slot < HP_COLOR_TABLE_ZONE_SLOTS; slot++) {
-			color_table[HP_COLOR_TABLE_PADDING + slot * 3] = red;
-			color_table[HP_COLOR_TABLE_PADDING + slot * 3 + 1] = green;
-			color_table[HP_COLOR_TABLE_PADDING + slot * 3 + 2] = blue;
-		}
-	} else {
-		color_table[HP_COLOR_TABLE_PADDING + zone * 3] = red;
-		color_table[HP_COLOR_TABLE_PADDING + zone * 3 + 1] = green;
-		color_table[HP_COLOR_TABLE_PADDING + zone * 3 + 2] = blue;
+	if (!cached_table_valid ||
+	    now - cached_table_at >= HP_COLOR_TABLE_MAX_AGE_SECS) {
+		cached_table_valid = false;
+		ret = hp_kbd_backlight_get_color_table(cached_table);
+		if (ret)
+			return ret < 0 ? ret : -EINVAL;
+		cached_table_valid = true;
+		cached_table_at = now;
 	}
 
+	memcpy(color_table, cached_table, sizeof(color_table));
+	for (slot = 0; slot < slots; slot++) {
+		struct mc_subled *color =
+			hp_kbd_rgb.subleds[hp_kbd_rgb.zone_count == 1 ? 0 : slot];
+
+		for (i = 0; i < 3; i++)
+			color_table[HP_COLOR_TABLE_PADDING + slot * 3 + i] =
+				color[i].brightness;
+	}
+	if (!memcmp(color_table, cached_table, sizeof(color_table)))
+		return 0;
+
+	/* The query overwrites its buffer with the reply. */
+	memcpy(sent, color_table, sizeof(sent));
 	ret = hp_wmi_perform_query(HPWMI_BACKLIGHT_COLOR_SET_QUERY,
 				     HPWMI_BACKLIGHT, color_table,
 				     HP_COLOR_TABLE_SIZE, HP_COLOR_TABLE_SIZE);
-	if (ret < 0)
-		return ret;
-	if (ret)
-		return -EINVAL;
+	if (ret) {
+		cached_table_valid = false;
+		return ret < 0 ? ret : -EINVAL;
+	}
+	memcpy(cached_table, sent, sizeof(sent));
 
 	return 0;
 }
@@ -273,43 +294,35 @@ static int hp_kbd_set_brightness(struct led_classdev *led_cdev,
 {
 	struct hp_kbd_led_priv *priv = hp_led_get_priv(led_cdev);
 	struct led_classdev_mc *mc_cdev = lcdev_to_mccdev(led_cdev);
-	struct led_classdev_mc *other;
-	unsigned int i;
+	bool level_changed;
 	int ret;
 
+	guard(mutex)(&hp_kbd_state_lock);
+
+	led_mc_calc_color_components(mc_cdev, brightness);
+
 	/*
-	 * If the backlight is currently off, turning it on via WMI lights up
-	 * all zones at once.  Restore the other zones' cached colors so only
-	 * the zone being addressed actually changes.  This mirrors upstream
-	 * hp-wmi multicolor behavior.
+	 * A colour write arrives here with the brightness unchanged. Only a new
+	 * level needs the backlight state, which costs a firmware call.
 	 */
-	if (!hp_kbd_backlight_is_on()) {
+	level_changed = !priv->brightness_known ||
+			priv->last_brightness != brightness;
+	if (level_changed && brightness && !hp_kbd_backlight_is_on()) {
 		ret = hp_kbd_backlight_set_on(true);
 		if (ret)
 			return ret;
-
-		for (i = 0; i < hp_kbd_rgb.zone_count; i++) {
-			if (i == priv->zone)
-				continue;
-			other = &hp_kbd_rgb.leds[i];
-			if (!other->led_cdev.name)
-				continue;
-			ret = hp_kbd_backlight_set_rgb_color(i,
-				other->subled_info[0].intensity,
-				other->subled_info[1].intensity,
-				other->subled_info[2].intensity);
-			if (ret)
-				return ret;
-		}
 	}
 
-	led_cdev->brightness = brightness;
-	led_mc_calc_color_components(mc_cdev, brightness);
+	/* Turning the backlight on lights all zones, so paint them together. */
+	ret = hp_kbd_backlight_paint();
+	if (ret) {
+		priv->brightness_known = false;
+		return ret;
+	}
+	priv->last_brightness = brightness;
+	priv->brightness_known = true;
 
-	return hp_kbd_backlight_set_rgb_color(priv->zone,
-			mc_cdev->subled_info[0].brightness,
-			mc_cdev->subled_info[1].brightness,
-			mc_cdev->subled_info[2].brightness);
+	return 0;
 }
 
 static ssize_t keyboard_type_show(struct device *dev,
@@ -373,18 +386,17 @@ static int hp_kbd_rgb_register_zone(struct device *dev, unsigned int zone,
 
 		subleds[i].channel = zone * 3 + i;
 		subleds[i].intensity = color_table[offset];
-		subleds[i].brightness = LED_FULL;
+		subleds[i].brightness = color_table[offset];
 	}
 
 	mc_cdev->subled_info = subleds;
 	mc_cdev->num_colors = 3;
+	priv->zone = zone;
 
 	ret = devm_led_classdev_multicolor_register(dev, mc_cdev);
 	if (ret)
 		return ret;
 
-	priv->zone = zone;
-	priv->last_brightness = LED_FULL;
 	return 0;
 }
 
@@ -428,6 +440,16 @@ static int hp_kbd_rgb_setup(struct device *dev)
 
 	hp_kbd_rgb.keyboard_type = keyboard_type;
 	hp_kbd_rgb.zone_count = zone_count;
+
+	/* A paint for one zone covers all of them, registered or not. */
+	for (zone = 0; zone < zone_count; zone++) {
+		struct mc_subled *subleds = hp_kbd_rgb.subleds[zone];
+		int i;
+
+		for (i = 0; i < 3; i++)
+			subleds[i].brightness =
+				color_table[HP_COLOR_TABLE_PADDING + zone * 3 + i];
+	}
 
 	for (zone = 0; zone < zone_count; zone++) {
 		ret = hp_kbd_rgb_register_zone(dev, zone, color_table);
