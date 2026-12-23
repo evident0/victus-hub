@@ -122,6 +122,23 @@ drop_old_versions() {
 	done
 }
 
+# DKMS rebuilds every registered package after a kernel update, and the last one
+# to install hp-wmi wins. Name the others; removing them is the owner's choice.
+warn_foreign_hp_wmi() {
+	local conf entry package
+	for conf in /var/lib/dkms/*/*/source/dkms.conf; do
+		[ -f "$conf" ] || continue
+		entry=${conf%/source/dkms.conf}
+		package=${entry%/*}
+		package=${package##*/}
+		[[ "$package" != victus-hub-* ]] || continue
+		grep -Eq '^[[:space:]]*BUILT_MODULE_NAME(\[[0-9]+\])?=["'\'']?hp[-_]wmi["'\'']?[[:space:]]*(#.*)?$' "$conf" || continue
+		printf 'Warning: the DKMS package %s/%s also builds hp-wmi and may replace this driver after a kernel update.\n' "$package" "${entry##*/}" >&2
+		printf '  If you no longer use it: sudo dkms remove %s/%s --all\n' "$package" "${entry##*/}" >&2
+	done
+}
+warn_foreign_hp_wmi
+
 reload_modules=
 for module in hp-wmi hp-kbd-rgb; do
 	package="victus-hub-$module"

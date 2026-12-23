@@ -895,6 +895,27 @@ fn old_versions_are_removed_even_when_dkms_cannot() {
 }
 
 #[test]
+fn other_packages_building_hp_wmi_are_named_but_kept() {
+    let harness = Dkms::new();
+    for (package, conf) in [
+        ("hp-omen-extra", "BUILT_MODULE_NAME[0]=\"hp-wmi\"\nBUILT_MODULE_NAME[1]=\"hp-omen-extra\"\n"),
+        ("plain", "BUILT_MODULE_NAME=hp_wmi\n"),
+        ("ohman-wmi", "BUILT_MODULE_NAME[0]=\"ohman-wmi\"\n"),
+        ("nvidia", "# BUILT_MODULE_NAME[0]=\"hp-wmi\"\nBUILT_MODULE_NAME[0]=\"nvidia\"\n"),
+    ] {
+        let source = harness.root.join("var/lib/dkms").join(package).join("1.0/source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("dkms.conf"), conf).unwrap();
+    }
+    let result = harness.install();
+    let errors = text(&result.stderr);
+    assert!(result.status.success(), "{errors}");
+    assert!(errors.contains("hp-omen-extra/1.0 also builds hp-wmi") && errors.contains("plain/1.0 also builds"), "{errors}");
+    assert_eq!(errors.matches("also builds hp-wmi").count(), 2, "{errors}");
+    assert!(harness.root.join("var/lib/dkms/hp-omen-extra/1.0/source/dkms.conf").exists());
+}
+
+#[test]
 fn archived_original_module_still_counts_as_installed() {
     let mut harness = Dkms::new();
     let result = harness.again("same-build", None, &[("TEST_STATUS_SUFFIX", " (Original modules exist)")]);
