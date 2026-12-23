@@ -146,6 +146,14 @@ pub fn runtime_suspended(status_file: Option<&Path>) -> bool {
     status_file.and_then(read_text).is_some_and(|text| text.eq_ignore_ascii_case("suspended"))
 }
 
+/// Whether an NVML session may be ended now. `nvmlShutdown` is an ioctl the
+/// driver resumes a sleeping GPU to serve, so closing a session in D3 wakes the
+/// card it was closed for. A session the GPU went to sleep with stays valid.
+/// An unreadable status counts as awake.
+pub fn nvml_may_close(status_file: Option<&Path>) -> bool {
+    !status_file.and_then(read_text).is_some_and(|text| text.eq_ignore_ascii_case("suspended") || text.eq_ignore_ascii_case("suspending"))
+}
+
 /// Load `libnvidia-ml.so.1` only when a caller asks. Tests never call this.
 pub struct Nvml {
     library: libloading::Library,

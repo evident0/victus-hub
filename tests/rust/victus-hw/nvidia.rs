@@ -34,3 +34,16 @@ fn smi_backoff_is_per_column_and_parsing_ignores_na() {
     assert!(read_smi_line(&root.join("missing-smi"), &["temperature.gpu"]).is_none());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn an_nvml_session_is_never_closed_over_a_sleeping_gpu() {
+    let root = offline_scratch("nvml-close");
+    let status = root.join("runtime_status");
+    for (text, may_close) in [("suspended\n", false), ("suspending\n", false), ("active\n", true), ("resuming\n", true), ("unsupported\n", true)] {
+        std::fs::write(&status, text).unwrap();
+        assert_eq!(nvml_may_close(Some(&status)), may_close, "{text}");
+    }
+    assert!(nvml_may_close(Some(&root.join("missing"))));
+    assert!(nvml_may_close(None));
+    let _ = std::fs::remove_dir_all(root);
+}
