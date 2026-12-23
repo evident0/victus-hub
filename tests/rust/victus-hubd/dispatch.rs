@@ -215,7 +215,7 @@ impl Platform for BlockingSensor {
         temps(disable: bool) -> HubResult<(Option<f64>, Option<f64>)>;
         ryzenadj(stapm: i32, fast: i32, slow: i32, tctl: i32) -> HubResult<String>;
         intel_power(pl1: i32, pl2: i32) -> HubResult<String>;
-        intel_undervolt(core: i32, cache: i32) -> HubResult<String>;
+        undervolt(core: i32, cache: i32) -> HubResult<String>;
         cpu_frequency(minimum: i32, maximum: i32) -> HubResult<String>;
         apply_profile(index: i32) -> HubResult<String>;
         cpu_power() -> victus_core::CpuPowerSample;
@@ -225,6 +225,7 @@ impl Platform for BlockingSensor {
     fn manual_fan(&self) -> bool { self.inner.manual_fan() }
     fn pwm_percent(&self) -> Option<f64> { self.inner.pwm_percent() }
     fn intel_cpu(&self) -> bool { self.inner.intel_cpu() }
+    fn undervolt_kind(&self) -> Option<UndervoltKind> { self.inner.undervolt_kind() }
     fn profile_index(&self) -> Option<i32> { self.inner.profile_index() }
     fn ac_online(&self) -> Option<bool> { self.inner.ac_online() }
     fn capabilities(&self) -> Value { self.inner.capabilities() }

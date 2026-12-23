@@ -7,25 +7,30 @@
 #![allow(clippy::module_name_repetitions, clippy::doc_markdown, clippy::too_many_arguments)]
 
 mod cpufreq;
+mod gpu_clients;
+pub mod hid;
 mod lm;
 mod nvidia;
+mod perkey;
 mod rapl;
 mod sensors;
 mod sysfs;
 mod undervolt;
 
 pub use cpufreq::{apply_limits, read_policies, FrequencyPolicy};
+pub use gpu_clients::{gpu_can_sleep, GpuClients};
 pub use nvidia::{
-    amd_or_nouveau_temp_c, note_smi_failures, nvidia_hwmon_temp_c, parse_smi_csv, read_smi_line, runtime_suspended,
-    smi_due, Nvml, NvidiaFields, SmiBackoff,
+    amd_or_nouveau_temp_c, note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv, read_smi_line,
+    runtime_suspended, smi_due, Nvml, NvidiaFields, SmiBackoff,
 };
+pub use perkey::{sample_keys, HidPaths, PerKeyKeyboard};
 pub use rapl::RaplSampler;
 pub use sensors::{cpu_temp_c, dgpu_suspended, SensorSampler};
 pub use undervolt::apply_undervolt;
 pub use sysfs::{
-    detect_capabilities, find_hwmon, keyboard_led_names, keyboard_lighting_supported, keyboard_zone_count,
-    manual_fan_supported, read_gpu_mux, read_int, read_pwm_percent, read_text, write_gpu_mux, write_led_color,
-    write_pwm, write_pwm_enable, write_sysfs, GpuMuxState, HardwareCapabilities,
+    detect_capabilities, display_lit, find_hwmon, keyboard_led_names, keyboard_lighting_supported, keyboard_white_only,
+    keyboard_zone_count, manual_fan_supported, read_gpu_mux, read_battery_inhibited, read_battery_percent, read_gpu_power, read_power_gain, write_battery_inhibited, write_gpu_power, write_power_gain, read_int, read_pwm_percent, read_text, write_gpu_mux, write_led_color,
+    has_separate_fans, write_pwm, write_pwms, write_pwm_enable, write_sysfs, GpuMuxState, HardwareCapabilities,
 };
 
 use std::path::Path;
@@ -35,7 +40,7 @@ use std::os::unix::process::CommandExt;
 use std::os::fd::{AsFd, AsRawFd};
 use std::time::{Duration, Instant};
 
-use victus_core::{ryzenadj_args, validate_ryzenadj, HubError, HubResult};
+use victus_core::{curve_offset_arg, validate_curve_offset, ryzenadj_args, validate_ryzenadj, HubError, HubResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutput {
@@ -139,6 +144,18 @@ pub fn apply_ryzenadj(program: &Path, stapm: i32, fast: i32, slow: i32, tctl: i3
         format!("{} exited with {}", program.display(), output.status)
     };
     Err(HubError::new(message))
+}
+
+/// Set the Curve Optimizer offset of all cores.
+pub fn apply_curve_offset(program: &Path, offset: i32) -> HubResult<String> {
+    validate_curve_offset(offset)?;
+    let output = run_command(program, &[curve_offset_arg(offset)])?;
+    if output.status == 0 { return Ok(format!("Curve offset {offset} accepted")); }
+    let text = format!("{} {}", output.stdout.trim(), output.stderr.trim());
+    if text.contains("rejected by SMU") || text.contains("is not supported on this") {
+        return Err(HubError::new("This processor does not accept a curve offset"));
+    }
+    Err(HubError::new(text.trim()))
 }
 
 pub fn find_executable(explicit: Option<&Path>, candidates: &[PathBufRef<'_>]) -> Option<std::path::PathBuf> {

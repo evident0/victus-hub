@@ -1,6 +1,9 @@
 pub const PROFILE_KEYS: [&str; 3] = ["power-saver", "balanced", "performance"];
 pub const PROFILE_LABELS: [&str; 3] = ["Power Saver", "Balanced", "Performance"];
 
+/// Starts the daemon's reply when the profile changed only in part.
+pub const PROFILE_WARNING: &str = "Warning: ";
+
 const TUNED_POWER_SAVER: &[&str] = &["powersave", "balanced-battery"];
 const TUNED_BALANCED: &[&str] = &["balanced", "desktop"];
 const TUNED_PERFORMANCE: &[&str] = &[

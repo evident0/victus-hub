@@ -5,8 +5,11 @@ use std::time::{Duration, Instant};
 
 use victus_hw::NvidiaFields;
 
-use crate::platform::Platform;
 use crate::system::SysPlatform;
+
+/// How often a release put off by a sleeping GPU is tried again. Reading
+/// `runtime_status` does not wake the card.
+const RELEASE_RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Demand {
@@ -80,12 +83,18 @@ impl GpuMonitor {
             if fields == 0 {
                 let revision = demand.revision;
                 drop(demand);
-                platform.release_gpu();
+                let released = platform.try_release_gpu();
                 *self.sample.lock().expect("GPU sample") = None;
                 let demand = self.demand.lock().expect("GPU demand");
                 if demand.stopped { break; }
                 if demand.revision != revision { continue; }
-                drop(self.wake.wait(demand).expect("GPU wake"));
+                if released {
+                    drop(self.wake.wait(demand).expect("GPU wake"));
+                } else {
+                    // The GPU slept with the session open. Look again later and
+                    // close it once something else has woken the card.
+                    drop(self.wake.wait_timeout(demand, RELEASE_RETRY).expect("GPU wake"));
+                }
                 continue;
             }
             drop(demand);
@@ -95,5 +104,6 @@ impl GpuMonitor {
             if demand.stopped { break; }
             drop(self.wake.wait_timeout(demand, Duration::from_secs(1)).expect("GPU wake"));
         }
+        platform.finish_gpu();
     }
 }

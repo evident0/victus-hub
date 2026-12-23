@@ -122,3 +122,75 @@ fn mux_pwm_capabilities_and_zone_count_match_python() {
     assert_eq!(keyboard_zone_count(&mux, Some(4)), 4);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_white_backlight_is_switched_without_colour_writes() {
+    let root = offline_scratch("sysfs-white");
+    let leds = root.join("leds");
+    let led = leds.join("hp::kbd_backlight");
+    fs::create_dir_all(&led).unwrap();
+    fs::write(led.join("brightness"), "0\n").unwrap();
+    fs::write(led.join("max_brightness"), "1\n").unwrap();
+    assert!(keyboard_white_only(&leds) && !keyboard_lighting_supported(&leds));
+    let caps = detect_capabilities(&root.join("none"), &leds, &root.join("none"));
+    assert!(caps.keyboard_lighting && caps.keyboard_white);
+    write_led_color(&led, 9, 9, 9, 255).unwrap();
+    assert_eq!(read_text(&led.join("brightness")).as_deref(), Some("1"));
+    assert!(!led.join("multi_intensity").exists());
+    fs::write(led.join("multi_intensity"), "0 0 0\n").unwrap();
+    assert!(!keyboard_white_only(&leds));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_display_counts_as_lit_only_when_connected_and_on() {
+    let root = offline_scratch("drm");
+    let connector = |name: &str, status: &str, dpms: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("status"), format!("{status}\n")).unwrap();
+        fs::write(path.join("dpms"), format!("{dpms}\n")).unwrap();
+    };
+    assert_eq!(display_lit(&root.join("missing")), None);
+    fs::create_dir_all(root.join("card1")).unwrap();
+    // The virtual writeback connector is always "On".
+    connector("card1-Writeback-1", "unknown", "On");
+    connector("card1-DP-1", "disconnected", "Off");
+    assert_eq!(display_lit(&root), None);
+    connector("card1-eDP-1", "connected", "Off");
+    assert_eq!(display_lit(&root), Some(false));
+    // Lid shut, external monitor in use.
+    connector("card2-HDMI-A-1", "connected", "On");
+    assert_eq!(display_lit(&root), Some(true));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn gpu_power_is_offered_only_where_the_driver_answers() {
+    let root = offline_scratch("gpu-power");
+    assert_eq!(read_gpu_power(&root), None);
+    std::fs::write(root.join("gpu_power"), "auto\n").unwrap();
+    assert_eq!(read_gpu_power(&root), Some(0));
+    write_gpu_power(&root, 2).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("gpu_power")).unwrap(), "boost");
+    assert!(write_gpu_power(&root, 4).is_err() && write_gpu_power(&root, -1).is_err());
+    assert_eq!(read_gpu_power(&root), Some(2));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn battery_charge_ignores_the_mouse() {
+    let root = offline_scratch("battery");
+    for (name, scope, percent) in [("hidpp_battery_0", "Device", "12"), ("BAT0", "System", "77")] {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in [("type", "Battery"), ("scope", scope), ("capacity", percent)] { std::fs::write(dir.join(file), text).unwrap(); }
+    }
+    assert_eq!(read_battery_percent(&root), Some(77));
+    assert_eq!(read_battery_inhibited(&root), None);
+    write_battery_inhibited(&root, true).unwrap();
+    assert_eq!(read_battery_inhibited(&root), Some(true));
+    write_battery_inhibited(&root, false).unwrap();
+    assert_eq!(read_battery_inhibited(&root), Some(false));
+    let _ = std::fs::remove_dir_all(root);
+}

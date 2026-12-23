@@ -37,6 +37,9 @@ pub(super) enum ControlRequest {
     Power(victus_core::PowerPolicy),
     Frequency(i32, i32),
     Undervolt(i32, i32),
+    /// The user's answer to a trial of these offsets.
+    UndervoltKeep(i32, i32),
+    UndervoltRevert,
 }
 
 pub(super) struct SensorUpdate {
@@ -74,6 +77,8 @@ pub(super) struct Session {
     pub(super) nav_ticking: Cell<bool>,
     pub(super) anim: Cell<f64>,
     pub(super) light_at: Cell<Option<Instant>>,
+    /// When to send the battery limit and power gain sliders.
+    pub(super) firmware_at: Cell<Option<Instant>>,
     pub(super) fan_at: Cell<Option<Instant>>,
     pub(super) curve_cpu: Cell<bool>,
     pub(super) drag: Cell<Option<usize>>,

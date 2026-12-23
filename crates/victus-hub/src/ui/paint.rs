@@ -3,7 +3,7 @@
 //! Widgets stay stock GTK objects. Nothing here subclasses a widget.
 
 use gtk4::cairo::{self, Context};
-use victus_core::{zone_for_key, FanPoint, RgbColor, TEMP_MIN_C};
+use victus_core::{zone_for_key, FanPoint, KeySpot, RgbColor, TEMP_MIN_C};
 
 const RAIL: f64 = 62.0;
 const BUTTON: f64 = 42.0;
@@ -464,37 +464,88 @@ fn key_boxes(width: f64, height: f64, compact: bool) -> Vec<KeyBox> {
 }
 
 pub fn keyboard(cr: &Context, width: f64, height: f64, compact: bool, zones: i32, enabled: bool, colors: &[RgbColor]) {
-    let radius = if compact { 3.0 } else { 6.0 };
-    let layout = pangocairo::functions::create_layout(cr);
-    let mut font = gtk4::pango::FontDescription::new();
-    font.set_family("IBM Plex Sans");
+    let mut pen = KeyPen::new(cr, compact, enabled);
     for key in key_boxes(width, height, compact) {
-        let color = key_color(key.label, key.center_units, zones, enabled, colors);
+        pen.key(key.label, (key.x, key.y, key.w, key.h), key_color(key.label, key.center_units, zones, enabled, colors));
+    }
+}
+
+/// Each key of a per-key keyboard, with an outline around the selected one.
+pub fn per_key_keyboard(cr: &Context, width: f64, height: f64, compact: bool, keys: &[KeySpot], enabled: bool, colors: &[RgbColor], selected: Option<usize>) {
+    let mut pen = KeyPen::new(cr, compact, enabled);
+    let boxes = spot_boxes(width, height, compact, keys);
+    for (index, (key, area)) in keys.iter().zip(&boxes).enumerate() {
+        let color = colors.get(index).copied().filter(|_| enabled).unwrap_or(RgbColor::new(32, 32, 32));
+        pen.key(&key.label, *area, color);
+    }
+    if let Some((x, y, w, h)) = selected.and_then(|index| boxes.get(index)).copied() {
+        source_hex(cr, "#F4F4F4");
+        cr.set_line_width(2.0);
+        rounded(cr, x - 1.0, y - 1.0, w + 2.0, h + 2.0, pen.radius + 1.0);
+        let _ = cr.stroke();
+    }
+}
+
+fn spot_boxes(width: f64, height: f64, compact: bool, keys: &[KeySpot]) -> Vec<(f64, f64, f64, f64)> {
+    let margin = 2.0;
+    let gap = if compact { 1.5 } else { 3.0 };
+    let units_w = keys.iter().map(|key| key.x + key.w).fold(1.0, f64::max);
+    let units_h = keys.iter().map(|key| key.y + key.h).fold(1.0, f64::max);
+    let unit = ((width - 2.0 * margin) / units_w).min((height - 2.0 * margin) / units_h).max(1.0);
+    let (left, top) = ((width - units_w * unit) / 2.0, (height - units_h * unit) / 2.0);
+    keys.iter().map(|key| {
+        (left + key.x * unit + gap / 2.0, top + key.y * unit + gap / 2.0, (key.w * unit - gap).max(1.0), (key.h * unit - gap).max(1.0))
+    }).collect()
+}
+
+pub fn key_at(width: f64, height: f64, keys: &[KeySpot], x: f64, y: f64) -> Option<usize> {
+    spot_boxes(width, height, false, keys).into_iter().position(|(left, top, w, h)| (left..=left + w).contains(&x) && (top..=top + h).contains(&y))
+}
+
+struct KeyPen<'a> {
+    cr: &'a Context,
+    layout: gtk4::pango::Layout,
+    font: gtk4::pango::FontDescription,
+    radius: f64,
+    compact: bool,
+    enabled: bool,
+}
+
+impl<'a> KeyPen<'a> {
+    fn new(cr: &'a Context, compact: bool, enabled: bool) -> Self {
+        let mut font = gtk4::pango::FontDescription::new();
+        font.set_family("IBM Plex Sans");
+        let layout = pangocairo::functions::create_layout(cr);
+        Self { cr, layout, font, radius: if compact { 3.0 } else { 6.0 }, compact, enabled }
+    }
+
+    fn key(&mut self, label: &str, (x, y, w, h): (f64, f64, f64, f64), color: RgbColor) {
+        let cr = self.cr;
+        let radius = self.radius.min(h / 3.0);
         let bright = i32::from(color.red) * 299 + i32::from(color.green) * 587 + i32::from(color.blue) * 114;
-        if enabled && color.red.max(color.green).max(color.blue) > 30 && !compact {
+        if self.enabled && color.red.max(color.green).max(color.blue) > 30 && !self.compact {
             let _ = cr.set_source_rgba(f64::from(color.red) / 255.0, f64::from(color.green) / 255.0, f64::from(color.blue) / 255.0, 36.0 / 255.0);
-            rounded(cr, key.x - 1.0, key.y - 1.0, key.w + 2.0, key.h + 2.0, radius + 1.0);
+            rounded(cr, x - 1.0, y - 1.0, w + 2.0, h + 2.0, radius + 1.0);
             let _ = cr.fill();
         }
         let _ = cr.set_source_rgb(f64::from(color.red) / 255.0, f64::from(color.green) / 255.0, f64::from(color.blue) / 255.0);
-        rounded(cr, key.x, key.y, key.w, key.h, radius);
+        rounded(cr, x, y, w, h, radius);
         let _ = cr.fill();
-        if !compact && !key.label.is_empty() {
-            let size = (key.h * if key.label.chars().count() <= 1 { 0.34 } else { 0.22 }).floor().max(7.0);
-            font.set_absolute_size(size * f64::from(gtk4::pango::SCALE));
-            layout.set_font_description(Some(&font));
-            layout.set_text(key.label);
-            if !enabled {
-                source_hex(cr, "#5C5C5C");
-            } else if bright / 1000 > 150 {
-                source_hex(cr, "#161616");
-            } else {
-                source_hex(cr, "#EDEDED");
-            }
-            let (text_width, text_height) = layout.pixel_size();
-            cr.move_to(key.x + (key.w - f64::from(text_width)) / 2.0, key.y + (key.h - f64::from(text_height)) / 2.0);
-            pangocairo::functions::show_layout(cr, &layout);
+        if self.compact || label.is_empty() { return; }
+        let size = (h * if label.chars().count() <= 1 { 0.34 } else { 0.22 }).floor().max(7.0);
+        self.font.set_absolute_size(size * f64::from(gtk4::pango::SCALE));
+        self.layout.set_font_description(Some(&self.font));
+        self.layout.set_text(label);
+        if !self.enabled {
+            source_hex(cr, "#5C5C5C");
+        } else if bright / 1000 > 150 {
+            source_hex(cr, "#161616");
+        } else {
+            source_hex(cr, "#EDEDED");
         }
+        let (text_width, text_height) = self.layout.pixel_size();
+        cr.move_to(x + (w - f64::from(text_width)) / 2.0, y + (h - f64::from(text_height)) / 2.0);
+        pangocairo::functions::show_layout(cr, &self.layout);
     }
 }
 

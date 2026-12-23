@@ -128,3 +128,44 @@ fn four_zone_effects_breathing_and_steps_match_python() {
     assert_eq!(loaded.brightness, 128);
     assert_eq!(loaded.zone_colors, vec!["#112233".to_owned(), "#445566".to_owned()]);
 }
+
+fn key(label: &str, x: f64, w: f64) -> KeySpot {
+    KeySpot { label: label.into(), x, y: 0.0, w, h: 1.0 }
+}
+
+#[test]
+fn per_key_effects_follow_where_the_keys_are() {
+    // Eight keys in list order, the last of which sits at the far left.
+    let mut keys: Vec<_> = (1..8).map(|x| key("k", f64::from(x) * 2.0, 1.0)).collect();
+    keys.push(key("left", 0.0, 1.0));
+    let settings = |effect: &str| LightingSettings { effect: effect.into(), ..LightingSettings::default() };
+    let lit = |step: f64| {
+        let frames = key_frames(&settings("chase"), 8, step, &keys);
+        let brightest = frames.iter().map(|color| color.blue).max().unwrap();
+        frames.iter().position(|color| color.blue == brightest).unwrap()
+    };
+    assert_eq!(lit(0.0), 7);
+    assert_eq!(lit(1.1), 0);
+    // Keys above each other move together, but flicker on their own.
+    let column: Vec<_> = (0..40).map(|_| key("k", 3.0, 1.0)).collect();
+    let frames = key_frames(&settings("wave"), 40, 0.7, &column);
+    assert!(frames.iter().all(|color| *color == frames[0]));
+    let frames = key_frames(&settings("disco"), 40, 0.7, &column);
+    assert!(frames.iter().any(|color| *color != frames[0]));
+}
+
+#[test]
+fn zone_colours_are_not_spread_over_single_keys() {
+    let zones: Vec<String> = ["#ff0000", "#00ff00", "#0000ff", "#ffffff"].map(str::to_owned).to_vec();
+    assert_eq!(normalize_zone_colors("#123456", &zones, 90), vec!["#123456".to_owned(); 90]);
+    assert_eq!(normalize_zone_colors("#123456", &zones, 4), zones);
+}
+
+#[test]
+fn key_layouts_survive_the_trip_to_the_app() {
+    let keys = vec![key("Q", 1.5, 1.0), key("", 3.25, 5.5)];
+    assert_eq!(keys_from_value(&keys_to_value(&keys)), keys);
+    for bad in [serde_json::json!(null), serde_json::json!([["Q", 1, 2, 3]]), serde_json::json!([["Q", -1, 0, 1, 1]]), serde_json::json!([[1, 1, 0, 1, 1]])] {
+        assert!(keys_from_value(&bad).is_empty(), "{bad}");
+    }
+}

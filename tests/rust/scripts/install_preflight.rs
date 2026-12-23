@@ -485,7 +485,10 @@ elif action == 'install':
     path.touch()
     state.write_text(f'{version}\ninstalled\n')
 elif action == 'remove':
-    state.unlink(missing_ok=True)
+    if version == os.environ.get('TEST_BROKEN_VERSION'):
+        sys.exit(4)
+    if version == stored_version:
+        state.unlink(missing_ok=True)
 "#;
 
 struct Dkms {
@@ -505,7 +508,7 @@ impl Dkms {
             let text = fs::read_to_string(repo_root().join("scripts").join(name)).unwrap();
             fs::write(
                 scripts.join(name),
-                rewrite(&text, &root, &["/usr/src", "/etc/", "/lib/modules", "/sys/"]),
+                rewrite(&text, &root, &["/usr/src", "/etc/", "/lib/modules", "/sys/", "/var/lib/dkms"]),
             )
             .unwrap();
         }
@@ -857,6 +860,62 @@ fn changed_source_rebuilds_and_reloads_only_that_module() {
 }
 
 #[test]
+fn old_versions_are_removed_even_when_dkms_cannot() {
+    let mut harness = Dkms::new();
+    let entries = harness.root.join("var/lib/dkms/victus-hub-hp-wmi");
+    let sources = harness.root.join("usr/src");
+    // A version whose source is gone, one that is whole, and one never registered.
+    fs::create_dir_all(entries.join("1.0.broken/test-kernel")).unwrap();
+    fs::create_dir_all(entries.join("1.0.whole")).unwrap();
+    for version in ["whole", "unregistered"] {
+        let source = sources.join(format!("victus-hub-hp-wmi-1.0.{version}"));
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("dkms.conf"), "").unwrap();
+    }
+    std::os::unix::fs::symlink(sources.join("victus-hub-hp-wmi-1.0.whole"), entries.join("1.0.whole/source")).unwrap();
+    fs::create_dir_all(entries.join("original_module/test-kernel")).unwrap();
+    std::os::unix::fs::symlink("1.0.broken/test-kernel/x86_64", entries.join("kernel-test-kernel-x86_64")).unwrap();
+    harness.env_set("TEST_BROKEN_VERSION", "1.0.broken");
+
+    let result = harness.install();
+    assert!(result.status.success(), "{}", text(&result.stderr));
+    let log = fs::read_to_string(&harness.log).unwrap();
+    let at = |line: &str| log.find(line).unwrap_or_else(|| panic!("{line}\n{log}"));
+    assert!(at("remove -m victus-hub-hp-wmi -v 1.0.broken") < at("add -m victus-hub-hp-wmi"));
+    // A working version stays until the new one has been built.
+    assert!(at("build -m victus-hub-hp-wmi") < at("remove -m victus-hub-hp-wmi -v 1.0.whole"));
+    assert_eq!(log.matches("-v 1.0.whole --all").count(), 1);
+    assert!(!log.contains("original_module"), "{log}");
+    let left: Vec<_> = fs::read_dir(&entries).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["original_module"]);
+    let left = fs::read_dir(&sources).unwrap().filter(|entry| {
+        entry.as_ref().unwrap().file_name().to_string_lossy().starts_with("victus-hub-hp-wmi-")
+    }).count();
+    assert_eq!(left, 1);
+}
+
+#[test]
+fn other_packages_building_hp_wmi_are_named_but_kept() {
+    let harness = Dkms::new();
+    for (package, conf) in [
+        ("hp-omen-extra", "BUILT_MODULE_NAME[0]=\"hp-wmi\"\nBUILT_MODULE_NAME[1]=\"hp-omen-extra\"\n"),
+        ("plain", "BUILT_MODULE_NAME=hp_wmi\n"),
+        ("ohman-wmi", "BUILT_MODULE_NAME[0]=\"ohman-wmi\"\n"),
+        ("nvidia", "# BUILT_MODULE_NAME[0]=\"hp-wmi\"\nBUILT_MODULE_NAME[0]=\"nvidia\"\n"),
+    ] {
+        let source = harness.root.join("var/lib/dkms").join(package).join("1.0/source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("dkms.conf"), conf).unwrap();
+    }
+    let result = harness.install();
+    let errors = text(&result.stderr);
+    assert!(result.status.success(), "{errors}");
+    assert!(errors.contains("hp-omen-extra/1.0 also builds hp-wmi") && errors.contains("plain/1.0 also builds"), "{errors}");
+    assert_eq!(errors.matches("also builds hp-wmi").count(), 2, "{errors}");
+    assert!(harness.root.join("var/lib/dkms/hp-omen-extra/1.0/source/dkms.conf").exists());
+}
+
+#[test]
 fn archived_original_module_still_counts_as_installed() {
     let mut harness = Dkms::new();
     let result = harness.again("same-build", None, &[("TEST_STATUS_SUFFIX", " (Original modules exist)")]);
@@ -911,7 +970,7 @@ if manifest is None:
     sys.exit('cargo stub expected --manifest-path')
 release = (target if target is not None else manifest.parent / 'target') / 'release'
 release.mkdir(parents=True, exist_ok=True)
-for name in ('victus-hub', 'victus-hub-tray', 'victus-hubd'):
+for name in ('victus-hub', 'victus-hub-tray', 'victus-hubd', 'victus-hubctl'):
     binary = release / name
     binary.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_LOG"\nexit 0\n')
     binary.chmod(0o755)
@@ -1033,8 +1092,12 @@ fn success_installs_isolated_service_and_launcher() {
     assert!(service.contains("/current/bin/victus-hubd"));
     assert!(!service.contains("python"));
     assert!(service.contains("DeviceAllow=char-nvidia* rw"));
+    assert!(service.contains("DeviceAllow=char-hidraw rw"));
     assert!(!service.contains("PYTHONPATH"));
     assert!(!service.contains("@ROOT_DIR@"));
+    assert!(app.join("current/bin/victus-hubctl").is_file());
+    let command = fs::read_link(harness.root.join("usr/local/bin/victus-hubctl")).unwrap();
+    assert!(command.ends_with("opt/victus-hub-app/current/bin/victus-hubctl"), "{command:?}");
     let launcher = harness.root.join("usr/local/bin/victus-hub");
     assert!(fs::metadata(&launcher).unwrap().permissions().mode() & 0o111 != 0);
     let launcher_text = fs::read_to_string(&launcher).unwrap();
@@ -1086,7 +1149,7 @@ for arg in "$@"; do
   prev=$arg
 done
 mkdir -p "$target/release"
-for name in victus-hub victus-hub-tray victus-hubd; do
+for name in victus-hub victus-hub-tray victus-hubd victus-hubctl; do
   printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_LOG"' 'exit 0' > "$target/release/$name"
   chmod 755 "$target/release/$name"
 done

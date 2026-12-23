@@ -2,7 +2,7 @@
 
 use gtk4::prelude::*;
 use gtk4::{Align, Box, Button, DrawingArea, DropDown, Entry, Grid, Label, ListBox, Orientation, Scale, SelectionMode, SpinButton, Stack, Switch};
-use victus_core::{effects_for_zone_count, ExtraSensor, PROGRAM_VERSION};
+use victus_core::{effects_for_zone_count, UndervoltKind, CURVE_OFFSET_MIN, ExtraSensor, PROGRAM_VERSION};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -71,6 +71,10 @@ pub struct Fans {
     pub chart: DrawingArea,
     pub response: DropDown,
     pub min_change: SpinButton,
+    pub separate: Switch,
+    pub separate_row: Box,
+    pub max_row: Box,
+    pub max_return: DropDown,
 }
 
 pub struct Keyboard {
@@ -121,6 +125,13 @@ pub struct Sensors {
 pub struct Settings {
     pub head_status: Label,
     pub battery: Switch,
+    pub fan_modes: Switch,
+    pub gpu_wrap: Box,
+    pub gpu_buttons: Vec<Button>,
+    pub gain_wrap: Box,
+    pub gain: Slider,
+    pub limit_wrap: Box,
+    pub limit: Slider,
     pub nvidia: Switch,
     pub hardware: Switch,
     pub shortcut: Label,
@@ -250,11 +261,11 @@ pub fn build(model: &crate::Model) -> Built {
     stack.set_hexpand(true);
     stack.set_vexpand(true);
     let (home_page, home) = home(model);
-    let (power_page, power) = power(model.host.intel);
-    let (fans_page, fans) = fans(&model.host.fan_modes);
-    let (keyboard_page, keyboard) = keyboard(model.zones);
+    let (power_page, power) = power(model.host.intel, model.host.undervolt_kind);
+    let (fans_page, fans) = fans(&model.host);
+    let (keyboard_page, keyboard) = keyboard(model.zones, model.host.keyboard_white);
     let (sensors_page, sensors) = sensors();
-    let (settings_page, settings) = settings(&model.host.product);
+    let (settings_page, settings) = settings(&model.host);
     stack_page(&stack, "home", &home_page);
     stack_page(&stack, "power", &power_page);
     stack_page(&stack, "fans", &fans_page);
@@ -442,7 +453,8 @@ fn light_jump() -> (Button, Label, DrawingArea) {
     (button, sub, mini)
 }
 
-fn power(intel: bool) -> (Box, Power) {
+fn power(intel: bool, undervolt: Option<UndervoltKind>) -> (Box, Power) {
+    let amd_undervolt = undervolt == Some(UndervoltKind::Amd);
     let page = column();
     let (head_row, _, head_status) = head("Power");
     head_status.set_max_width_chars(54);
@@ -508,11 +520,15 @@ fn power(intel: bool) -> (Box, Power) {
     freq_wrap.append(&freq_sliders);
     freq_wrap.append(&freq_note);
     page.append(&freq_wrap);
-    let uv_core = slider("Core offset", -250.0, 0.0, 1.0);
+    let uv_core = if amd_undervolt { slider("Curve offset", f64::from(CURVE_OFFSET_MIN), 0.0, 1.0) } else { slider("Core offset", -250.0, 0.0, 1.0) };
     let uv_cache = slider("Cache offset", -250.0, 0.0, 1.0);
     let uv_apply = accent("Apply undervolt");
     let uv_status = Label::new(None);
-    uv_status.set_text("Intel core/cache offsets. Set both to 0 mV to reset. Requires the msr kernel module and firmware voltage-control support. Saved offsets are applied only when you click Apply undervolt.");
+    uv_status.set_text(if amd_undervolt {
+        "Lowers the voltage of all cores (Curve Optimizer). 0 is normal. Start small: too low crashes the laptop."
+    } else {
+        "Lowers the CPU's voltage. 0 mV is normal. Needs the msr kernel module. Too low crashes the laptop."
+    });
     uv_status.add_css_class("sub");
     uv_status.set_halign(Align::Start);
     uv_status.set_xalign(0.0);
@@ -525,7 +541,8 @@ fn power(intel: bool) -> (Box, Power) {
     uv_wrap.append(&uv_cache.row);
     uv_wrap.append(&uv_apply);
     uv_wrap.append(&uv_status);
-    uv_wrap.set_visible(intel);
+    uv_cache.row.set_visible(!amd_undervolt);
+    uv_wrap.set_visible(undervolt.is_some());
     page.append(&uv_wrap);
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
@@ -534,7 +551,8 @@ fn power(intel: bool) -> (Box, Power) {
     (page, power)
 }
 
-fn fans(modes: &[String]) -> (Box, Fans) {
+fn fans(host: &crate::HostView) -> (Box, Fans) {
+    let modes = &host.fan_modes;
     let page = column();
     let (head_row, _, head_status) = head("Fans");
     head_status.set_max_width_chars(60);
@@ -582,7 +600,14 @@ fn fans(modes: &[String]) -> (Box, Fans) {
     editor.append(&chart);
     editor.append(&response_row);
     editor.append(&min_row);
+    let separate = widgets::switch();
+    let separate_row = settings_row("Separate fans", "Each curve drives its own fan. Off, both fans follow the higher one", &separate);
+    separate_row.set_visible(host.separate_fans);
+    editor.append(&separate_row);
     page.append(&editor);
+    let max_return = widgets::dropdown(&["Never", "When cool", "After 15 min", "After 30 min", "After 60 min"]);
+    let max_row = settings_row("Return to Auto", "Cool means below 60 °C for two minutes", &max_return);
+    page.append(&max_row);
     let info = Label::new(None);
     info.set_wrap(true);
     // GTK's default natural size for a wrapping label is roughly square, so
@@ -596,20 +621,21 @@ fn fans(modes: &[String]) -> (Box, Fans) {
     info.set_vexpand(true);
     info.set_yalign(0.0);
     page.append(&info);
-    let fans = Fans { head_status, mode_keys, mode_buttons, editor, info, cpu_link, gpu_link, chart, response, min_change };
+    let fans = Fans { head_status, mode_keys, mode_buttons, editor, info, cpu_link, gpu_link, chart, response, min_change, separate, separate_row, max_row, max_return };
     (page, fans)
 }
 
-fn keyboard(zones: i32) -> (Box, Keyboard) {
+fn keyboard(zones: i32, white: bool) -> (Box, Keyboard) {
     let page = column();
     page.set_margin_bottom(24);
     let (head_row, _, head_status) = head("Keyboard");
-    let zone_status = if zones > 1 { format!("{zones} zones") } else { "Single zone".to_owned() };
+    let zone_status = if white { "White backlight".to_owned() } else if zones > 1 { format!("{zones} zones") } else { "Single zone".to_owned() };
     head_status.set_text(&zone_status);
     page.append(&head_row);
     let mut effect_ids = vec!["off".to_owned()];
     let mut effect_labels = vec!["Off".to_owned()];
-    for (id, label) in effects_for_zone_count(zones) {
+    let choices: &[(&str, &str)] = if white { &[("static", "On")] } else { effects_for_zone_count(zones) };
+    for (id, label) in choices {
         effect_ids.push((*id).to_owned());
         effect_labels.push((*label).to_owned());
     }
@@ -624,7 +650,9 @@ fn keyboard(zones: i32) -> (Box, Keyboard) {
         effect_buttons.extend(buttons);
     }
     page.append(&effects);
-    let mut zone_labels = victus_core::ZONE_NAMES.iter().take(usize::try_from(zones.max(1)).unwrap_or(1)).map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    // Single keys are picked in the picture.
+    let named_zones = if zones > 4 { 0 } else { usize::try_from(zones.max(1)).unwrap_or(1) };
+    let mut zone_labels = victus_core::ZONE_NAMES.iter().take(named_zones).map(|name| (*name).to_owned()).collect::<Vec<_>>();
     if zones > 1 {
         zone_labels.push("All".to_owned());
     }
@@ -637,6 +665,11 @@ fn keyboard(zones: i32) -> (Box, Keyboard) {
     select.add_css_class("select-label");
     zone_row.append(&select);
     zone_row.append(&zone_buttons_row);
+    if zones > 4 {
+        let hint = Label::new(Some("or click a key"));
+        hint.add_css_class("sub");
+        zone_row.append(&hint);
+    }
     let zone_spacer = Box::new(Orientation::Horizontal, 0);
     zone_spacer.set_hexpand(true);
     zone_row.append(&zone_spacer);
@@ -799,7 +832,16 @@ fn sensors() -> (Box, Sensors) {
     (page, Sensors { list, rows, collapsed })
 }
 
-fn settings(product: &str) -> (Box, Settings) {
+/// A setting that is hidden where the laptop does not offer it.
+fn optional_row(title: &str, subtitle: &str, control: &Box, shown: bool) -> Box {
+    let wrap = Box::new(Orientation::Vertical, 0);
+    wrap.append(&settings_row(title, subtitle, control));
+    wrap.append(&widgets::hairline());
+    wrap.set_visible(shown);
+    wrap
+}
+
+fn settings(host: &crate::HostView) -> (Box, Settings) {
     let page = Box::new(Orientation::Vertical, 0);
     page.add_css_class("victus-page");
     page.set_vexpand(true);
@@ -808,7 +850,7 @@ fn settings(product: &str) -> (Box, Settings) {
     header.set_vexpand(false);
     header.set_margin_bottom(16);
     let (head_row, _, head_status) = head("Settings");
-    head_status.set_text(product);
+    head_status.set_text(&host.product);
     header.append(&head_row);
     page.append(&header);
     let body = column();
@@ -816,25 +858,42 @@ fn settings(product: &str) -> (Box, Settings) {
     body.set_margin_end(16);
     body.set_margin_bottom(8);
     let battery = widgets::switch();
+    body.append(&settings_row("Eco on battery", "Goes back when you plug in", &battery));
+    body.append(&widgets::hairline());
+    let limit = slider("", 50.0, 100.0, 1.0);
+    let limit_wrap = optional_row("Battery limit", "Stops charging here. 100 % is no limit", &limit.row, host.battery_limit);
+    limit_wrap.set_tooltip_text(Some("Works while the laptop is on. Asleep or off, it may charge past the limit"));
+    body.append(&limit_wrap);
+    let (gpu_row, gpu_buttons) = widgets::compact_segment(&["Auto", "Base", "Boost", "Max"]);
+    for (button, tip) in gpu_buttons.iter().zip([
+        "Base in Eco, Boost in Balanced, Max in Performance",
+        "The normal limit",
+        "Adds power the CPU leaves unused",
+        "Boost with a higher limit",
+    ]) {
+        button.set_tooltip_text(Some(tip));
+    }
+    let gpu_wrap = optional_row("GPU power", "Auto follows the power mode", &gpu_row, host.gpu_power);
+    body.append(&gpu_wrap);
+    let gain = slider("", 0.0, f64::from(victus_core::POWER_GAIN_MAX_W), 1.0);
+    let gain_wrap = optional_row("Power gain", "Extra watts for the CPU and GPU. Runs warmer", &gain.row, host.power_gain);
+    body.append(&gain_wrap);
+    for slider in [&limit, &gain] {
+        // The row has the title already.
+        if let Some(name) = slider.row.first_child() { name.set_visible(false); }
+        slider.row.set_margin_top(0);
+        slider.row.set_margin_bottom(0);
+        slider.scale.set_size_request(110, -1);
+        widgets::scroll_past(&slider.row);
+    }
+    let fan_modes = widgets::switch();
+    body.append(&settings_row("Fans per power mode", "Each mode remembers its own fan setting", &fan_modes));
+    body.append(&widgets::hairline());
     let nvidia = widgets::switch();
+    body.append(&settings_row("Hide GPU readings in Eco", "Lets the NVIDIA GPU sleep to save battery", &nvidia));
+    body.append(&widgets::hairline());
     let hardware = widgets::switch();
-    body.append(&settings_row(
-        "Power save on battery",
-        "Switch to Power Save on battery; restore the previous mode on AC unless you manually change modes while Victus Hub is running",
-        &battery,
-    ));
-    body.append(&widgets::hairline());
-    body.append(&settings_row(
-        "Disable NVIDIA GPU queries",
-        "Skip NVIDIA sensors and GPU-name detection, including NVML and nvidia-smi, to avoid waking the GPU and save battery. Only applies in Power Save mode.",
-        &nvidia,
-    ));
-    body.append(&widgets::hairline());
-    body.append(&settings_row(
-        "Keyboard control shortcuts",
-        "Left Ctrl + Left Shift + ↑ / ↓: brightness in 25% steps\nLeft Ctrl + Left Shift + ← / →: previous / next lighting effect (including Off)\nLeft Ctrl + Left Shift + M: cycle performance mode",
-        &hardware,
-    ));
+    body.append(&settings_row("Keyboard shortcuts", "Left Ctrl + Left Shift with:\n↑ ↓ brightness · ← → effect · M power mode", &hardware));
     body.append(&widgets::hairline());
     let shortcut = Label::new(Some("Not set"));
     shortcut.add_css_class("mono");
@@ -847,7 +906,7 @@ fn settings(product: &str) -> (Box, Settings) {
     controls.append(&shortcut);
     controls.append(&shortcut_set);
     controls.append(&shortcut_clear);
-    body.append(&settings_row("Program shortcut", "Ctrl/Alt/Super + key, or a function/OMEN key; capture with this window focused", &controls));
+    body.append(&settings_row("Open with a key", "F or OMEN key, or Ctrl, Alt or Super + key", &controls));
     body.append(&widgets::hairline());
     let update = pill("Check for updates");
     let update_status = Label::new(None);
@@ -856,7 +915,7 @@ fn settings(product: &str) -> (Box, Settings) {
     update_status.set_wrap(true);
     update_status.set_xalign(0.0);
     update_status.set_visible(false);
-    body.append(&settings_row("Updates", "Check GitHub releases and reinstall Victus Hub", &update));
+    body.append(&settings_row("Updates", "New versions from GitHub", &update));
     body.append(&update_status);
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
@@ -877,6 +936,6 @@ fn settings(product: &str) -> (Box, Settings) {
     version.add_css_class("footer-text");
     actions.append(&version);
     page.append(&actions);
-    let settings = Settings { head_status, battery, nvidia, hardware, shortcut, shortcut_set, shortcut_clear, update, update_status, diagnostics };
+    let settings = Settings { head_status, battery, fan_modes, gpu_wrap, gpu_buttons, gain_wrap, gain, limit_wrap, limit, nvidia, hardware, shortcut, shortcut_set, shortcut_clear, update, update_status, diagnostics };
     (page, settings)
 }

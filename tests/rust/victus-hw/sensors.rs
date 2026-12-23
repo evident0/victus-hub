@@ -94,6 +94,9 @@ fn cpu_temp_skips_gpu_hwmon_and_nvidia_fallback_order() {
     let nvml = sampler.read(&keys, &root, &stat, &mem, &root, None, Some(&fields), false, false, true);
     assert_eq!(nvml.gpu_temp_c, Some(71.0));
     assert!(nvml.gpu_temp.source.contains("nvml"));
+    let idle = NvidiaFields { idle: true, ..NvidiaFields::default() };
+    let snap = sampler.read(&keys, &root, &stat, &mem, &root, None, Some(&idle), false, false, true);
+    assert_eq!((snap.gpu_temp.value.as_str(), snap.gpu_temp_c), ("Idle", None));
     let hwmon = sampler.read(&keys, &root, &stat, &mem, &root, None, Some(&NvidiaFields::default()), false, false, true);
     assert_eq!(hwmon.gpu_temp_c, Some(66.0));
     let _ = fs::remove_dir_all(root);

@@ -26,7 +26,8 @@ fn main() {
 }
 
 /// Zone count is read-only. Offline preview uses `VICTUS_HUB_EMULATE_ZONES`
-/// and does not open `/sys`.
+/// (0 for a white backlight) and does not open `/sys`.
+/// `VICTUS_HUB_EMULATE_KEYS=1` shows a per-key keyboard.
 fn zone_count(offline: bool) -> i32 {
     if let Ok(value) = std::env::var("VICTUS_HUB_EMULATE_ZONES") {
         if let Ok(zones) = value.parse::<i32>() {
@@ -45,7 +46,9 @@ fn zone_count(offline: bool) -> i32 {
 
 fn fill_host(model: &mut victus_hub::Model, offline: bool) {
     let host = &mut model.host;
-    host.intel = std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|text| text.contains("GenuineIntel"));
+    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    host.intel = cpuinfo.contains("GenuineIntel");
+    host.undervolt_kind = victus_core::undervolt_kind(&cpuinfo);
     host.product = std::fs::read_to_string("/sys/class/dmi/id/product_name")
         .ok()
         .map(|text| text.trim().to_owned())
@@ -71,7 +74,9 @@ fn fill_host(model: &mut victus_hub::Model, offline: bool) {
     }
     if offline {
         let emulated = std::env::var("VICTUS_HUB_EMULATE_ZONES").ok().and_then(|value| value.parse::<i32>().ok());
-        host.keyboard = emulated.is_some_and(|zones| zones > 0) || model.zones > 1;
+        host.keyboard = emulated.is_some_and(|zones| zones >= 0) || model.zones > 1;
+        host.keyboard_white = emulated == Some(0);
+        if std::env::var("VICTUS_HUB_EMULATE_KEYS").as_deref() == Ok("1") { model.set_keys(victus_hw::sample_keys()); }
         return;
     }
     let caps = victus_hw::detect_capabilities(
@@ -83,7 +88,12 @@ fn fill_host(model: &mut victus_hub::Model, offline: bool) {
         host.fan_modes = caps.fan_modes;
     }
     host.keyboard = caps.keyboard_lighting;
+    host.keyboard_white = caps.keyboard_white;
     host.gpu_name = victus_hub::ui::gpu_name();
+    host.gpu_power = caps.gpu_power;
+    host.power_gain = caps.power_gain;
+    host.battery_limit = caps.battery_limit;
+    host.separate_fans = caps.separate_fans;
     if let Some(mux) = caps.gpu_mux {
         host.mux_index = mux.current_index;
         host.mux = mux

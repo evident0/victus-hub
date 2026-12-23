@@ -30,7 +30,8 @@ It only supports static per-zone colors. All animation effects are implemented i
 **Supported keyboard types** (from `HPWMI_GET_KEYBOARD_TYPE_QUERY`):
 - `0x01` / `0x02` — 4-zone RGB (with/without numpad)
 - `0x04` / `0x05` — single-zone (with/without numpad)
-- `0x03` (per-key) and `0x00` (no backlight) are rejected.
+- `0x00` — standard layout. The support byte, colour table and backlight byte decide between four zones, a white backlight (a plain on/off `hp::kbd_backlight` LED without `multi_intensity`) and no backlight.
+- `0x03` (per-key) is rejected; `victus-hubd` lights these keyboards over HID.
 
 ## Sysfs Interface Exposed
 
@@ -39,6 +40,7 @@ Platform device:
 /sys/devices/platform/hp-kbd-rgb/
 ├── keyboard_type          (ro)   e.g. 0x01
 ├── zone_count             (ro)   1 or 4
+├── backlight_on           (root) read: firmware on/off state, follows the backlight key; write 0: switch off, keep colours
 └── zero_insize_support    (ro)
 ```
 

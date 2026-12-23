@@ -8,7 +8,7 @@ use gtk4::glib::ControlFlow;
 use gtk4::prelude::*;
 use victus_core::{
     fan_mode_steps, normalize_lighting_settings, parse_status_response, power_to_value, transact, validate_frequency,
-    validate_undervolt, FanMode, PowerPolicy, CURVE_RESPONSE_AGGRESSIVE,
+    validate_undervolt, UndervoltKind, FanMode, PowerPolicy, CURVE_RESPONSE_AGGRESSIVE,
 };
 
 use super::host::{notify_sensors, refresh_frequency};
@@ -70,11 +70,14 @@ pub(super) fn sync_controls(session: &Session) {
     program_power_slider(&session.built.power.uv_cache, f64::from(model.host.undervolt.1));
     session.applied_uv.set(None);
     session.built.settings.battery.set_active(model.state.battery_power_save);
+    session.built.settings.fan_modes.set_active(model.state.fan.mode_per_profile);
     session.built.settings.nvidia.set_active(model.state.disable_nvidia_queries);
     session.built.settings.hardware.set_active(model.state.hardware_shortcuts);
     let response = if model.state.fan.curve_response == CURVE_RESPONSE_AGGRESSIVE { 1 } else { 0 };
     session.built.fans.response.set_selected(response);
     session.built.fans.min_change.set_value(model.state.fan.min_fan_change_pct);
+    session.built.fans.separate.set_active(model.state.fan.separate_fans);
+    session.built.fans.max_return.set_selected(super::labels::max_return_index(&model.state.fan));
     let lighting = normalize_lighting_settings(&model.state.lighting, model.zones);
     session.built.keyboard.brightness.set_value(f64::from(lighting.brightness));
     session.built.keyboard.speed.set_value(f64::from(lighting.speed));
@@ -202,19 +205,61 @@ pub(super) fn apply_frequency(session: &Session) {
     submit_control(session, format!("cpu-frequency-config\t{minimum}\t{maximum}"), ControlRequest::Frequency(minimum, maximum));
 }
 
+fn undervolt_kind(session: &Session) -> UndervoltKind {
+    session.model.borrow().host.undervolt_kind.unwrap_or(UndervoltKind::Intel)
+}
+
 pub(super) fn apply_undervolt(session: &Session) {
     if !session.built.power.uv_apply.is_sensitive() { return; }
-    let core = paint::round_i32(session.built.power.uv_core.scale.value()).clamp(-250, 0);
+    let core = paint::round_i32(session.built.power.uv_core.scale.value());
     let cache = paint::round_i32(session.built.power.uv_cache.scale.value()).clamp(-250, 0);
-    if let Err(error) = validate_undervolt(core, cache) {
+    let kind = undervolt_kind(session);
+    let (request, valid) = match kind {
+        UndervoltKind::Intel => (format!("intel-undervolt\t{core}\t{cache}"), validate_undervolt(core, cache)),
+        UndervoltKind::Amd => (format!("amd-undervolt\t{core}"), victus_core::validate_curve_offset(core)),
+    };
+    let cache = if kind == UndervoltKind::Amd { 0 } else { cache };
+    if let Err(error) = valid {
         session.built.power.uv_status.set_text(&error.to_string());
         return;
     }
     session.built.power.uv_apply.set_sensitive(false);
     session.built.power.uv_core.row.set_sensitive(false);
     session.built.power.uv_cache.row.set_sensitive(false);
-    session.built.power.uv_status.set_text("Applying Intel undervolt…");
-    submit_control(session, format!("intel-undervolt\t{core}\t{cache}"), ControlRequest::Undervolt(core, cache));
+    session.built.power.uv_status.set_text("Applying undervolt…");
+    submit_control(session, request, ControlRequest::Undervolt(core, cache));
+}
+
+/// Ask whether offsets on trial may stay. The daemon takes them back by itself,
+/// so a frozen desktop needs no answer; this closes shortly before it does.
+fn confirm_undervolt(session: &Session, core: i32, cache: i32) {
+    let seconds = victus_core::UNDERVOLT_TRIAL_SECONDS;
+    let dialog = widgets::message_dialog(&session.window, "Undervolt",
+        &format!("Keep this undervolt ({})?\n\nPut some load on the CPU to test it. If you do nothing, the previous setting returns after {seconds} seconds.", victus_core::undervolt_text(undervolt_kind(session), core, cache)),
+        &[("Revert", gtk4::ResponseType::Cancel), ("Keep", gtk4::ResponseType::Accept)]);
+    dialog.set_default_response(gtk4::ResponseType::Cancel);
+    let answered = Rc::new(Cell::new(false));
+    let answer: Rc<dyn Fn(bool)> = Rc::new({
+        let weak = session.self_weak.borrow().clone();
+        move |keep| {
+            if answered.replace(true) { return; }
+            let Some(session) = weak.upgrade() else { return };
+            if keep { submit_control(&session, "intel-undervolt-keep".into(), ControlRequest::UndervoltKeep(core, cache)); }
+            else { submit_control(&session, "intel-undervolt-revert".into(), ControlRequest::UndervoltRevert); }
+        }
+    });
+    let respond = Rc::clone(&answer);
+    dialog.connect_response(move |window, response| {
+        respond(response == gtk4::ResponseType::Accept);
+        window.close();
+    });
+    // Closing the window, by any means, is a "no".
+    let window = dialog.window().downgrade();
+    dialog.window().connect_close_request(move |_| { answer(false); gtk4::glib::Propagation::Proceed });
+    gtk4::glib::timeout_add_local_once(Duration::from_secs(seconds.saturating_sub(2)), move || {
+        if let Some(window) = window.upgrade() { window.close(); }
+    });
+    dialog.present();
 }
 
 pub(super) fn submit_control(session: &Session, request: String, kind: ControlRequest) {
@@ -245,7 +290,11 @@ pub(super) fn submit_control(session: &Session, request: String, kind: ControlRe
 
 pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Result<String, String>) {
     let success = result.is_ok();
-    session.model.borrow_mut().status = result.as_ref().err().cloned().unwrap_or_default();
+    session.model.borrow_mut().status = match &result {
+        Err(error) => error.clone(),
+        Ok(message) if message.starts_with(victus_core::PROFILE_WARNING) => message.clone(),
+        Ok(_) => String::new(),
+    };
     match kind {
         ControlRequest::Profile(index) => {
             session.profile_busy.set(false);
@@ -301,13 +350,29 @@ pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Re
             session.last_frequency.borrow_mut().take();
             refresh_frequency(session);
         }
-        ControlRequest::Undervolt(core, cache) => {
+        ControlRequest::Undervolt(core, cache) if result.as_ref().is_ok_and(|message| message.starts_with(victus_core::UNDERVOLT_TRIAL)) => {
+            session.built.power.uv_status.set_text(&format!("Trying undervolt: {}", victus_core::undervolt_text(undervolt_kind(session), core, cache)));
+            confirm_undervolt(session, core, cache);
+        }
+        ControlRequest::UndervoltRevert => {
+            session.built.power.uv_apply.set_sensitive(true);
+            session.built.power.uv_core.row.set_sensitive(true);
+            session.built.power.uv_cache.row.set_sensitive(true);
+            let kept = session.model.borrow().host.undervolt;
+            program_power_slider(&session.built.power.uv_core, f64::from(kept.0));
+            program_power_slider(&session.built.power.uv_cache, f64::from(kept.1));
+            session.built.power.uv_status.set_text(&match &result {
+                Ok(_) => "The previous undervolt offsets are back.".to_owned(),
+                Err(error) => format!("Could not restore the previous undervolt: {error}"),
+            });
+        }
+        ControlRequest::Undervolt(core, cache) | ControlRequest::UndervoltKeep(core, cache) => {
             session.built.power.uv_apply.set_sensitive(true);
             session.built.power.uv_core.row.set_sensitive(true);
             session.built.power.uv_cache.row.set_sensitive(true);
             if !success {
                 let message = result.as_ref().err().map_or("Undervolt failed", String::as_str);
-                session.built.power.uv_status.set_text(&format!("Could not apply Intel undervolt: {message}"));
+                session.built.power.uv_status.set_text(&format!("Could not apply undervolt: {message}"));
                 show_status(session);
                 return;
             }
@@ -325,7 +390,7 @@ pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Re
                     return;
                 }
             }
-            session.built.power.uv_status.set_text(&format!("Undervolt applied: core {core} mV · cache {cache} mV"));
+            session.built.power.uv_status.set_text(&format!("Undervolt applied: {}", victus_core::undervolt_text(undervolt_kind(session), core, cache)));
         }
     }
     show_status(session);
@@ -426,6 +491,29 @@ pub(super) fn schedule(session: &Session, lighting: bool) {
     let slot = if lighting { &session.light_at } else { &session.fan_at };
     slot.set(Some(Instant::now() + DEBOUNCE));
     arm_tick(session);
+}
+
+/// Send the sliders once they have been still for a moment.
+pub(super) fn schedule_firmware(session: &Session) {
+    session.firmware_at.set(Some(Instant::now() + 2 * DEBOUNCE));
+    arm_tick(session);
+}
+
+/// Send what the user changed. `refresh_view` puts a refused slider back.
+pub(super) fn flush_firmware(session: &Session) {
+    let settings = &session.built.settings;
+    let limit = battery_limit_from_slider(settings.limit.scale.value());
+    let gain = super::paint::round_i32(settings.gain.scale.value());
+    let (old_limit, old_gain) = { let model = session.model.borrow(); (model.state.battery_limit, model.state.power_gain) };
+    if limit != old_limit && commit(session, &format!("battery-limit\t{limit}")) { session.model.borrow_mut().state.battery_limit = limit; }
+    if gain != old_gain && commit(session, &format!("power-gain\t{gain}")) { session.model.borrow_mut().state.power_gain = gain; }
+    super::view::refresh_view(session);
+}
+
+/// The slider ends at 100 %, which is no limit. The daemon's highest is 95 %.
+pub(super) fn battery_limit_from_slider(value: f64) -> i32 {
+    let limit = super::paint::round_i32(value);
+    if limit > 95 { 0 } else { limit }
 }
 
 pub(super) fn take_due(slot: &Cell<Option<Instant>>) -> bool {

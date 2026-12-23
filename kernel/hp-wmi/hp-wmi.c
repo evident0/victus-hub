@@ -18,6 +18,7 @@
 #include <linux/bits.h>
 #include <linux/cleanup.h>
 #include <linux/compiler_attributes.h>
+#include <linux/delay.h>
 #include <linux/dmi.h>
 #include <linux/fixp-arith.h>
 #include <linux/hwmon.h>
@@ -38,6 +39,9 @@
 #include <linux/string.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
+
+#include <asm/cpufeature.h>
+#include <asm/msr.h>
 
 MODULE_AUTHOR("Matthew Garrett <mjg59@srcf.ucam.org>");
 MODULE_DESCRIPTION("HP laptop WMI driver");
@@ -157,6 +161,8 @@ struct hp_wmi_fan_profile_params {
 struct hp_wmi_board_params {
 	const struct thermal_profile_params *thermal_profile;
 	const struct hp_wmi_fan_profile_params *fan_profile;
+	/* GPU power follows the 0x1A mode; the 0x22 command must not be sent. */
+	bool firmware_gpu_power;
 };
 
 static int hp_wmi_get_fan_speed_victus_s(int fan);
@@ -195,6 +201,26 @@ static const struct hp_wmi_board_params omen_v1_unknown_ec_board_params = {
 	.thermal_profile	= &omen_v1_unknown_ec_thermal_params,
 	.fan_profile		= &victus_s_fan_profile_params,
 };
+
+/*
+ * 8C2F: a 0x22 write leaves the GPU capped until the next cold boot, because
+ * later mode changes do not undo it (Ohman PR #187). HP's own software never
+ * sends the command there.
+ */
+static const struct hp_wmi_board_params victus_s_firmware_gpu_board_params = {
+	.thermal_profile	= &victus_s_thermal_params,
+	.fan_profile		= &victus_s_fan_profile_params,
+	.firmware_gpu_power	= true,
+};
+
+/* 8F1E: the GPU power commands fail in every report (Ohman #208). */
+static const struct hp_wmi_board_params omen_v1_firmware_gpu_board_params = {
+	.thermal_profile	= &omen_v1_unknown_ec_thermal_params,
+	.fan_profile		= &victus_s_fan_profile_params,
+	.firmware_gpu_power	= true,
+};
+
+
 
 /* #238: 878A rejects 0x2e and its fan reads can lock the EC at boot.
  * Do not inherit the Victus-S fan capability from its thermal layout.
@@ -237,6 +263,15 @@ static const char * const omen_thermal_profile_boards[] = {
 	"8E41",
 };
 
+/*
+ * DMI board names from the list above that also take the GPU power commands.
+ * 8C58 stays at its 35 W base limit in Performance without them, and reached
+ * 50 W with them (omen-space #486).
+ */
+static const char * const omen_gpu_power_boards[] = {
+	"8C58",
+};
+
 /* DMI Board names of Omen laptops that are specifically set to be thermal
  * profile version 0 by the Omen Command Center app, regardless of what
  * the get system design information WMI call returns
@@ -255,10 +290,22 @@ static const char * const omen_timed_thermal_profile_boards[] = {
 	"8BAD",
 };
 
-/* DMI Board names of Victus 16-d laptops */
+/*
+ * DMI board names of laptops whose firmware takes the "restore the default
+ * power limits" value of command 0x29 literally and caps the CPU at 0 W, which
+ * leaves it at 400 MHz. Reported on 8D2F, 8D40 and 8EDD (omen-space #380, #435,
+ * #415); the others are their sister models.
+ */
+static const char * const literal_power_limit_boards[] = {
+	"8D2F", "8D3F", "8D40",
+	"8EDD", "8EDF", "8EEC", "8EEF",
+	"8F21",
+};
+
+/* DMI Board names of Victus 16-d and 16-e laptops */
 static const char * const victus_thermal_profile_boards[] = {
-	"88F8",
-	"8A25",
+	"88EE", "88F8", "88F9",
+	"8A25", "8A26",
 };
 
 /* DMI board-specific feature data for Omen and Victus laptops. */
@@ -322,9 +369,9 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
-		/* 8A50: OMEN by HP Gaming Laptop 16-n0xxx */
+		/* 8A50: Victus by HP Gaming Laptop 15-fa0xxx, thermal policy v0 */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8A50") },
-		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BAA") },
@@ -400,6 +447,21 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
+		/* 8C2E: Victus by HP Gaming Laptop 15-fa1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C2E") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
+		/* 8C2F: Victus by HP Gaming Laptop 15-fb2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C2F") },
+		.driver_data = (void *)&victus_s_firmware_gpu_board_params,
+	},
+	{
+		/* 8C30: Victus by HP Gaming Laptop 15-fb1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C30") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
 		/* 8C3F: Victus by HP Gaming Laptop 15-fa1xxx */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C3F") },
 		.driver_data = (void *)&victus_s_board_params,
@@ -440,6 +502,16 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
+		/* 8C9D: Victus by HP Gaming Laptop 16-s1xxx, thermal policy v1 */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C9D") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8CC0: OMEN Gaming Laptop 16-ae0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8CC0") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
 		/* 8D07: Victus by HP Gaming Laptop 15-fb2xxx */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8D07") },
 		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
@@ -477,6 +549,16 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8D88") },
 		.driver_data = (void *)&omen_v1_no_ec_board_params,
+	},
+	{
+		/* 8DE1: HP Laptop 15-fd1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8DE1") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
+		/* 8C74: OMEN Gaming Laptop 17-db0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C74") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{
 		/* 8DCF: Victus by HP Gaming Laptop 15-fa2xxx */
@@ -534,6 +616,21 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 	{
 		/* 8EEF: OMEN HyperX Gaming Laptop 15/16 */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8EEF") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8F1C: OMEN Gaming Laptop 16-am2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8F1C") },
+		.driver_data = (void *)&omen_v1_legacy_board_params,
+	},
+	{
+		/* 8F1E: HyperX OMEN Gaming Laptop 16-am2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8F1E") },
+		.driver_data = (void *)&omen_v1_firmware_gpu_board_params,
+	},
+	{
+		/* 8F21: HyperX OMEN Gaming Laptop 16-ap1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8F21") },
 		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{},
@@ -606,6 +703,7 @@ enum hp_wmi_commandtype {
 	HPWMI_FEATURE2_QUERY		= 0x0d,
 	HPWMI_WIRELESS2_QUERY		= 0x1b,
 	HPWMI_POSTCODEERROR_QUERY	= 0x2a,
+	HPWMI_BATTERY_CHARGE_MODE	= 0x2b,
 	HPWMI_SYSTEM_DEVICE_MODE	= 0x40,
 	HPWMI_THERMAL_PROFILE_QUERY	= 0x4c,
 	HPWMI_GRAPHICS_MUX_QUERY	= 0x52,
@@ -735,6 +833,27 @@ static struct platform_device *hp_wmi_platform_dev;
 static struct device *platform_profile_device;
 static struct notifier_block platform_power_source_nb;
 static enum platform_profile_option active_platform_profile;
+
+enum hp_gpu_power {
+	HP_GPU_POWER_AUTO,
+	HP_GPU_POWER_BASE,
+	HP_GPU_POWER_BOOST,
+	HP_GPU_POWER_MAX,
+};
+
+/* What user space chose. Changed under active_platform_profile_lock. */
+static enum hp_gpu_power gpu_power_choice = HP_GPU_POWER_AUTO;
+static u8 power_gain_choice;
+
+static bool is_victus_s_thermal_profile(void);
+static bool is_victus_thermal_profile(void);
+static bool is_omen_thermal_profile(void);
+static void hp_wmi_reapply_power_gain(void);
+static bool hp_wmi_has_gpu_power(void);
+static int hp_wmi_write_gpu_power(enum platform_profile_option profile);
+static int victus_s_gpu_thermal_profile_get(bool *ctgp_enable,
+					    bool *ppab_enable, u8 *dstate,
+					    u8 *gpu_slowdown_temp);
 static bool active_platform_profile_valid;
 static bool platform_profile_support;
 static bool zero_insize_support;
@@ -778,7 +897,14 @@ struct hp_wmi_hwmon_priv {
 	struct mutex lock;	/* protects mode, pwm */
 	const struct hp_wmi_fan_profile_params *fan_profile;
 	bool fan_control_available;
+	/* The firmware counts no fans and no speed can be read */
+	bool no_fans;
 	bool auto_restore_pending;
+	/* Max mode: the 0x27 flag is being watched, and is known to do nothing */
+	bool max_watch;
+	bool max_ignored;
+	u8 max_misses;
+	int max_start_rpm;
 	u8 min_rpm;
 	u8 max_rpm;
 	u8 mode;
@@ -809,6 +935,8 @@ struct victus_s_fan_table {
  */
 #define KEEP_ALIVE_DELAY_SECS     90
 #define KEEP_ALIVE_RETRY_DELAY_SECS 5
+/* Time the fans get to answer the max flag before it is judged */
+#define MAX_FAN_CHECK_DELAY_SECS 15
 #define VICTUS_S_FALLBACK_MAX_RPM_FW 60
 
 /* Only enable unverified manual fan commands when explicitly requested. */
@@ -1147,11 +1275,21 @@ static int hp_wmi_fan_speed_set(struct hp_wmi_hwmon_priv *priv)
 	return ret < 0 ? ret : ret ? -EINVAL : 0;
 }
 
+/* Ask for the top fan level directly, without clearing the max flag. */
+static int hp_wmi_fan_level_max_set(struct hp_wmi_hwmon_priv *priv)
+{
+	u8 fan_speed[2] = { priv->max_rpm, priv->max_rpm };
+	int ret;
+
+	ret = hp_wmi_perform_query(HPWMI_VICTUS_S_FAN_SPEED_SET_QUERY, HPWMI_GM,
+				   &fan_speed, sizeof(fan_speed), 0);
+
+	return ret < 0 ? ret : ret ? -EINVAL : 0;
+}
+
 static int platform_profile_omen_set_ec(enum platform_profile_option profile);
 static int platform_profile_victus_set_ec(enum platform_profile_option profile);
 static int platform_profile_victus_s_set_ec(enum platform_profile_option profile);
-static bool is_victus_thermal_profile(void);
-static bool is_victus_s_thermal_profile(void);
 static int thermal_profile_get(void);
 static int thermal_profile_set(int thermal_profile);
 
@@ -1192,6 +1330,7 @@ static int hp_wmi_restore_auto_fans(struct hp_wmi_hwmon_priv *priv)
 	}
 	if (ret)
 		return ret < 0 ? ret : -EINVAL;
+	hp_wmi_reapply_power_gain();
 	priv->auto_restore_pending = false;
 	return 0;
 }
@@ -1586,6 +1725,229 @@ static ssize_t gpu_mux_supported_names_show(struct device *dev,
 	return len + sysfs_emit_at(buf, len, "\n");
 }
 
+/*
+ * gpu_power: how much power the discrete GPU may draw. "auto" goes with the
+ * platform profile. "base" is the plain limit, "boost" adds what the CPU leaves
+ * unused (PPAB), and "max" also raises the limit itself (cTGP). Reading fails
+ * where the firmware has no such control, or cannot reach the GPU.
+ */
+static const char * const gpu_power_names[] = {
+	[HP_GPU_POWER_AUTO]	= "auto",
+	[HP_GPU_POWER_BASE]	= "base",
+	[HP_GPU_POWER_BOOST]	= "boost",
+	[HP_GPU_POWER_MAX]	= "max",
+};
+
+static ssize_t gpu_power_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	u8 dstate, slowdown_temp;
+	bool ctgp, ppab;
+
+	if (!hp_wmi_has_gpu_power() ||
+	    victus_s_gpu_thermal_profile_get(&ctgp, &ppab, &dstate,
+					     &slowdown_temp))
+		return -EOPNOTSUPP;
+
+	return sysfs_emit(buf, "%s\n", gpu_power_names[gpu_power_choice]);
+}
+
+static ssize_t gpu_power_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	enum hp_gpu_power previous;
+	int choice, err;
+
+	if (!hp_wmi_has_gpu_power())
+		return -EOPNOTSUPP;
+	choice = sysfs_match_string(gpu_power_names, buf);
+	if (choice < 0)
+		return choice;
+
+	guard(mutex)(&active_platform_profile_lock);
+	previous = gpu_power_choice;
+	gpu_power_choice = choice;
+	err = hp_wmi_write_gpu_power(active_platform_profile);
+	if (err) {
+		gpu_power_choice = previous;
+		return err < 0 ? err : -EOPNOTSUPP;
+	}
+
+	return count;
+}
+
+/*
+ * power_gain: watts to add to the budget the CPU and the GPU share, which NVIDIA
+ * Dynamic Boost draws from. OMEN Gaming Hub calls it Smart Performance Gain and
+ * offers 15 W. Reading fails where the firmware reports no such budget.
+ */
+#define HP_POWER_GAIN_MAX	15
+
+/*
+ * Boards that report a budget although OMEN Gaming Hub does not use it: its own
+ * logs say so for 8BCD, and on 8D26 it has no effect in the modes offered here
+ * (Ohman #21, #137).
+ */
+static const char * const no_power_gain_boards[] = {
+	"8BCD", "8D26",
+};
+
+/* The budget without any gain in W, or a negative error */
+static int hp_wmi_shared_power_budget(void)
+{
+	const char *board = dmi_get_system_info(DMI_BOARD_NAME);
+	u8 data[128] = { 0 };
+	int ret;
+
+	if (!board || match_string(no_power_gain_boards,
+				   ARRAY_SIZE(no_power_gain_boards), board) >= 0)
+		return -EOPNOTSUPP;
+	/* Only boards whose thermal profiles are known to this driver. */
+	if (!is_victus_s_thermal_profile() && !is_omen_thermal_profile() &&
+	    !is_victus_thermal_profile())
+		return -EOPNOTSUPP;
+
+	ret = hp_wmi_perform_query(HPWMI_GET_SYSTEM_DESIGN_DATA, HPWMI_GM,
+				   data, 4, sizeof(data));
+	if (ret)
+		return ret < 0 ? ret : -EOPNOTSUPP;
+	/* 0xff would mean "leave unchanged". */
+	if (!data[8] || data[8] >= U8_MAX - HP_POWER_GAIN_MAX)
+		return -EOPNOTSUPP;
+
+	return data[8];
+}
+
+static int hp_wmi_write_power_gain(u8 gain)
+{
+	struct victus_power_limits limits = {
+		.pl1 = HP_POWER_LIMIT_NO_CHANGE,
+		.pl2 = HP_POWER_LIMIT_NO_CHANGE,
+		.pl4 = HP_POWER_LIMIT_NO_CHANGE,
+	};
+	int base, ret;
+
+	base = hp_wmi_shared_power_budget();
+	if (base < 0)
+		return base;
+
+	limits.cpu_gpu_concurrent_limit = base + gain;
+	ret = hp_wmi_perform_query(HPWMI_SET_POWER_LIMITS_QUERY, HPWMI_GM,
+				   &limits, sizeof(limits), 0);
+
+	return ret > 0 ? -EOPNOTSUPP : ret;
+}
+
+/* A new profile brings its own budget. Untouched machines get no extra call. */
+static void hp_wmi_reapply_power_gain(void)
+{
+	int err;
+
+	if (!power_gain_choice)
+		return;
+	err = hp_wmi_write_power_gain(power_gain_choice);
+	if (err)
+		pr_warn_once("power gain not set: %d\n", err);
+}
+
+static ssize_t power_gain_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	int base = hp_wmi_shared_power_budget();
+
+	if (base < 0)
+		return base;
+
+	return sysfs_emit(buf, "%u\n", power_gain_choice);
+}
+
+static ssize_t power_gain_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	u8 gain;
+	int err;
+
+	err = kstrtou8(buf, 0, &gain);
+	if (err)
+		return err;
+	if (gain > HP_POWER_GAIN_MAX)
+		return -EINVAL;
+
+	guard(mutex)(&active_platform_profile_lock);
+	err = hp_wmi_write_power_gain(gain);
+	if (err)
+		return err;
+	power_gain_choice = gain;
+
+	return count;
+}
+
+/*
+ * battery_charge_mode: "auto" charges as usual, "inhibit" runs from the charger
+ * without charging. The firmware keeps the mode across a reboot. It also knows
+ * modes that drain the battery or prepare it for shipping. Those are never sent.
+ */
+static int hp_wmi_battery_inhibited(void)
+{
+	u8 data[4] = { 0 };
+	int ret;
+
+	ret = hp_wmi_perform_query(HPWMI_BATTERY_CHARGE_MODE, HPWMI_READ, data,
+				   sizeof(data), sizeof(data));
+	if (ret == HPWMI_RET_INVALID_PARAMETERS)
+		ret = hp_wmi_perform_query(HPWMI_BATTERY_CHARGE_MODE, HPWMI_READ,
+					   data, 0, sizeof(data));
+	if (ret)
+		return ret < 0 ? ret : -EOPNOTSUPP;
+
+	switch (data[0]) {
+	case 0x00:	/* automatic */
+	case 0x01:	/* charging */
+	case 0x02:	/* discharging */
+		return 0;
+	case 0x03:	/* held */
+	case 0x04:	/* inhibited, three ways */
+	case 0x05:
+	case 0x06:
+		return 1;
+	default:	/* 0xff: no battery */
+		return -EOPNOTSUPP;
+	}
+}
+
+static ssize_t battery_charge_mode_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	int inhibited = hp_wmi_battery_inhibited();
+
+	if (inhibited < 0)
+		return inhibited;
+
+	return sysfs_emit(buf, "%s\n", inhibited ? "inhibit" : "auto");
+}
+
+static ssize_t battery_charge_mode_store(struct device *dev,
+					 struct device_attribute *attr,
+					 const char *buf, size_t count)
+{
+	u8 data[4] = { 0 };
+	int ret;
+
+	if (sysfs_streq(buf, "inhibit"))
+		data[1] = 0x05;
+	else if (!sysfs_streq(buf, "auto"))
+		return -EINVAL;
+
+	ret = hp_wmi_perform_query(HPWMI_BATTERY_CHARGE_MODE, HPWMI_WRITE,
+				   data, sizeof(data), 0);
+	if (ret)
+		return ret < 0 ? ret : -EOPNOTSUPP;
+
+	return count;
+}
+
 static DEVICE_ATTR_RO(display);
 static DEVICE_ATTR_RO(hddtemp);
 static DEVICE_ATTR_RW(als);
@@ -1594,6 +1956,9 @@ static DEVICE_ATTR_RO(tablet);
 static DEVICE_ATTR_RW(postcode);
 static DEVICE_ATTR_RW(gpu_mux_mode);
 static DEVICE_ATTR_RO(gpu_mux_supported_names);
+static DEVICE_ATTR_RW(gpu_power);
+static DEVICE_ATTR_RW(power_gain);
+static DEVICE_ATTR_RW(battery_charge_mode);
 
 static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_display.attr,
@@ -1604,6 +1969,9 @@ static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_postcode.attr,
 	&dev_attr_gpu_mux_mode.attr,
 	&dev_attr_gpu_mux_supported_names.attr,
+	&dev_attr_gpu_power.attr,
+	&dev_attr_power_gain.attr,
+	&dev_attr_battery_charge_mode.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(hp_wmi);
@@ -2036,6 +2404,17 @@ static bool has_omen_thermal_profile_ec_timer(void)
 			    board_name) >= 0;
 }
 
+static bool is_omen_gpu_power_board(void)
+{
+	const char *board_name = dmi_get_system_info(DMI_BOARD_NAME);
+
+	return board_name && match_string(omen_gpu_power_boards,
+					  ARRAY_SIZE(omen_gpu_power_boards),
+					  board_name) >= 0;
+}
+
+static void hp_wmi_set_gpu_power(enum platform_profile_option profile);
+
 inline int omen_thermal_profile_ec_flags_set(enum hp_thermal_profile_omen_flags flags)
 {
 	return ec_write(HP_OMEN_EC_THERMAL_PROFILE_FLAGS_OFFSET, flags);
@@ -2097,6 +2476,9 @@ static int platform_profile_omen_set_ec(enum platform_profile_option profile)
 			return err;
 	}
 
+	if (is_omen_gpu_power_board())
+		hp_wmi_set_gpu_power(profile);
+
 	return 0;
 }
 
@@ -2112,6 +2494,7 @@ static int platform_profile_omen_set(struct device *dev,
 		return err;
 
 	active_platform_profile = profile;
+	hp_wmi_reapply_power_gain();
 
 	return 0;
 }
@@ -2328,8 +2711,12 @@ static int victus_s_gpu_thermal_profile_set(bool ctgp_enable,
 					       &current_ppab_state,
 					       &current_dstate,
 					       &current_gpu_slowdown_temp);
-	if (ret < 0) {
-		pr_warn("GPU modes not updated, unable to get slowdown temp\n");
+	if (ret) {
+		/*
+		 * A positive status (8A50 has no GPU power control) leaves the
+		 * slowdown temperature unset. Never write that back.
+		 */
+		pr_warn_once("GPU modes not updated, unable to get slowdown temp (%d)\n", ret);
 		return ret;
 	}
 
@@ -2343,6 +2730,43 @@ static int victus_s_gpu_thermal_profile_set(bool ctgp_enable,
 				   &gpu_power_modes, sizeof(gpu_power_modes), 0);
 
 	return ret;
+}
+
+/* Boards where the profiles already set the GPU power. */
+static bool hp_wmi_has_gpu_power(void)
+{
+	if (is_victus_s_thermal_profile())
+		return active_board_params &&
+		       !active_board_params->firmware_gpu_power;
+
+	return is_omen_gpu_power_board();
+}
+
+/* Give the GPU the power user space chose, or else that of the profile. */
+static int hp_wmi_write_gpu_power(enum platform_profile_option profile)
+{
+	bool ctgp = profile == PLATFORM_PROFILE_PERFORMANCE;
+	bool ppab = ctgp || profile == PLATFORM_PROFILE_BALANCED;
+
+	if (gpu_power_choice != HP_GPU_POWER_AUTO) {
+		ctgp = gpu_power_choice == HP_GPU_POWER_MAX;
+		ppab = gpu_power_choice != HP_GPU_POWER_BASE;
+	}
+
+	/* Test shows dstate 1 = 100%, 2 = 50%, 3 = 25%, 4 = 12.5% */
+	return victus_s_gpu_thermal_profile_set(ctgp, ppab, 1);
+}
+
+/*
+ * The profile itself is set at this point. These commands fail while the GPU is
+ * switched off (8D2F in integrated mode), which must not undo that.
+ */
+static void hp_wmi_set_gpu_power(enum platform_profile_option profile)
+{
+	int err = hp_wmi_write_gpu_power(profile);
+
+	if (err < 0)
+		pr_warn_once("GPU power not set for profile %d: %d\n", profile, err);
 }
 
 /* Note: HP_POWER_LIMIT_DEFAULT can be used to restore default PL1 and PL2 */
@@ -2368,6 +2792,60 @@ static int victus_s_set_cpu_pl1_pl2(u8 pl1, u8 pl2)
 				   &power_limits, sizeof(power_limits), 0);
 
 	return ret;
+}
+
+#define RAPL_PL_POWER		GENMASK_ULL(14, 0)
+#define RAPL_PL2_SHIFT		32
+
+/* A power limit of 0 W where there was one before */
+static bool victus_s_limits_collapsed(u64 before, u64 after)
+{
+	return ((before & RAPL_PL_POWER) && !(after & RAPL_PL_POWER)) ||
+	       (((before >> RAPL_PL2_SHIFT) & RAPL_PL_POWER) &&
+		!((after >> RAPL_PL2_SHIFT) & RAPL_PL_POWER));
+}
+
+/*
+ * Ask the firmware for its default PL1 and PL2. Some boards set them to 0 W
+ * instead, so on Intel check the result, put the old limits back and do not ask
+ * again.
+ */
+static int victus_s_reset_cpu_power_limits(void)
+{
+	static bool resets_to_zero;
+	const char *board = dmi_get_system_info(DMI_BOARD_NAME);
+	u64 before, after;
+	bool readable;
+	int ret, i;
+
+	if (resets_to_zero ||
+	    (board && match_string(literal_power_limit_boards,
+				   ARRAY_SIZE(literal_power_limit_boards),
+				   board) >= 0))
+		return 0;
+
+	readable = boot_cpu_data.x86_vendor == X86_VENDOR_INTEL &&
+		   !rdmsrq_safe(MSR_PKG_POWER_LIMIT, &before);
+
+	ret = victus_s_set_cpu_pl1_pl2(HP_POWER_LIMIT_DEFAULT,
+				       HP_POWER_LIMIT_DEFAULT);
+	if (ret || !readable)
+		return ret;
+
+	/* The embedded controller may take a moment to write the limits. */
+	for (i = 0; i < 2; i++) {
+		if (i)
+			msleep(20);
+		if (rdmsrq_safe(MSR_PKG_POWER_LIMIT, &after))
+			return 0;
+		if (!victus_s_limits_collapsed(before, after))
+			continue;
+		resets_to_zero = true;
+		pr_warn("firmware set the CPU power limits to 0 W, restoring them\n");
+		return wrmsrq_safe(MSR_PKG_POWER_LIMIT, before);
+	}
+
+	return 0;
 }
 
 static int platform_profile_victus_s_get_ec(enum platform_profile_option *profile)
@@ -2407,20 +2885,23 @@ static int platform_profile_victus_s_get_ec(enum platform_profile_option *profil
 		 * PLATFORM_PROFILE_BALANCED share the same thermal profile
 		 * parameter value, hence to differentiate between them, we
 		 * query the GPU CTGP and PPAB states and compare based off of
-		 * that.
+		 * that. The query fails while the GPU is switched off, and says
+		 * nothing about the profile when user space chose the state.
 		 */
+		if (gpu_power_choice != HP_GPU_POWER_AUTO) {
+			*profile = active_platform_profile == PLATFORM_PROFILE_LOW_POWER ?
+				   PLATFORM_PROFILE_LOW_POWER :
+				   PLATFORM_PROFILE_BALANCED;
+			return 0;
+		}
 		ret = victus_s_gpu_thermal_profile_get(&current_ctgp_state,
 						       &current_ppab_state,
 						       &current_dstate,
 						       &current_gpu_slowdown_temp);
-		if (ret < 0)
-			return ret;
-		if (current_ctgp_state == 0 && current_ppab_state == 0)
+		if (!ret && !current_ctgp_state && !current_ppab_state)
 			*profile = PLATFORM_PROFILE_LOW_POWER;
-		else if (current_ctgp_state == 0 && current_ppab_state == 1)
-			*profile = PLATFORM_PROFILE_BALANCED;
 		else
-			return -EINVAL;
+			*profile = PLATFORM_PROFILE_BALANCED;
 	} else {
 		return -EINVAL;
 	}
@@ -2431,8 +2912,6 @@ static int platform_profile_victus_s_get_ec(enum platform_profile_option *profil
 static int platform_profile_victus_s_set_ec(enum platform_profile_option profile)
 {
 	const struct thermal_profile_params *params;
-	bool gpu_ctgp_enable, gpu_ppab_enable;
-	u8 gpu_dstate; /* Test shows 1 = 100%, 2 = 50%, 3 = 25%, 4 = 12.5% */
 	int err, tp;
 
 	params = hp_wmi_thermal_profile();
@@ -2442,21 +2921,12 @@ static int platform_profile_victus_s_set_ec(enum platform_profile_option profile
 	switch (profile) {
 	case PLATFORM_PROFILE_PERFORMANCE:
 		tp = params->performance;
-		gpu_ctgp_enable = true;
-		gpu_ppab_enable = true;
-		gpu_dstate = 1;
 		break;
 	case PLATFORM_PROFILE_BALANCED:
 		tp = params->balanced;
-		gpu_ctgp_enable = false;
-		gpu_ppab_enable = true;
-		gpu_dstate = 1;
 		break;
 	case PLATFORM_PROFILE_LOW_POWER:
 		tp = params->low_power;
-		gpu_ctgp_enable = false;
-		gpu_ppab_enable = false;
-		gpu_dstate = 1;
 		break;
 	default:
 		return -EOPNOTSUPP;
@@ -2470,13 +2940,8 @@ static int platform_profile_victus_s_set_ec(enum platform_profile_option profile
 		return err;
 	}
 
-	err = victus_s_gpu_thermal_profile_set(gpu_ctgp_enable,
-					       gpu_ppab_enable,
-					       gpu_dstate);
-	if (err < 0) {
-		pr_err("Failed to set GPU profile %d: %d\n", profile, err);
-		return err;
-	}
+	if (!active_board_params->firmware_gpu_power)
+		hp_wmi_set_gpu_power(profile);
 
 	return 0;
 }
@@ -2493,6 +2958,7 @@ static int platform_profile_victus_s_set(struct device *dev,
 		return err;
 
 	active_platform_profile = profile;
+	hp_wmi_reapply_power_gain();
 
 	return 0;
 }
@@ -2509,6 +2975,7 @@ static int platform_profile_victus_set(struct device *dev,
 		return err;
 
 	active_platform_profile = profile;
+	hp_wmi_reapply_power_gain();
 
 	return 0;
 }
@@ -2624,8 +3091,7 @@ static int victus_s_powersource_event(struct notifier_block *nb,
 
 	if (actual_profile == PLATFORM_PROFILE_PERFORMANCE) {
 		pr_debug("Triggering CPU PL1/PL2 actualization\n");
-		err = victus_s_set_cpu_pl1_pl2(HP_POWER_LIMIT_DEFAULT,
-					       HP_POWER_LIMIT_DEFAULT);
+		err = victus_s_reset_cpu_power_limits();
 		if (err)
 			pr_warn("Failed to actualize power limits: %d\n", err);
 
@@ -2920,6 +3386,43 @@ static struct platform_driver hp_wmi_driver __refdata = {
 	.remove = __exit_p(hp_wmi_bios_remove),
 };
 
+static int hp_wmi_fastest_fan(struct hp_wmi_hwmon_priv *priv)
+{
+	return max(hp_wmi_get_active_fan_speed(priv, CPU_FAN),
+		   hp_wmi_get_active_fan_speed(priv, GPU_FAN));
+}
+
+/*
+ * Some firmware (88F9, 8A26) accepts the max flag and does nothing. Note where
+ * the fans are when max is first asked for, so the next check can tell.
+ */
+static void hp_wmi_max_fan_watch(struct hp_wmi_hwmon_priv *priv)
+{
+	if (priv->max_ignored || !hp_wmi_fan_control_supported(priv))
+		return;
+	priv->max_start_rpm = hp_wmi_fastest_fan(priv);
+	/* Stopped or unreadable fans cannot show whether the flag works. */
+	priv->max_watch = priv->max_start_rpm > 0;
+	priv->max_misses = 0;
+}
+
+static void hp_wmi_max_fan_check(struct hp_wmi_hwmon_priv *priv)
+{
+	int rpm = hp_wmi_fastest_fan(priv);
+
+	if (rpm <= 0 || rpm >= priv->max_start_rpm + 300 ||
+	    rpm / 100 + 5 >= priv->max_rpm) {
+		priv->max_watch = false;
+		return;
+	}
+	/* Judge only after the flag was sent twice and moved nothing. */
+	if (++priv->max_misses < 2)
+		return;
+	priv->max_watch = false;
+	priv->max_ignored = true;
+	pr_info("firmware ignores the max fan flag, using the top fan level\n");
+}
+
 static int hp_wmi_apply_fan_settings(struct hp_wmi_hwmon_priv *priv)
 {
 	int ret;
@@ -2934,8 +3437,15 @@ static int hp_wmi_apply_fan_settings(struct hp_wmi_hwmon_priv *priv)
 		ret = hp_wmi_fan_speed_max_set(1);
 		if (ret < 0)
 			return ret;
+		if (priv->max_ignored) {
+			ret = hp_wmi_fan_level_max_set(priv);
+			if (ret < 0)
+				return ret;
+		}
 		mod_delayed_work(system_dfl_wq, &priv->keep_alive_dwork,
-				 secs_to_jiffies(KEEP_ALIVE_DELAY_SECS));
+				 secs_to_jiffies(priv->max_watch ?
+						 MAX_FAN_CHECK_DELAY_SECS :
+						 KEEP_ALIVE_DELAY_SECS));
 		return 0;
 	case PWM_MODE_MANUAL:
 		if (!hp_wmi_fan_control_supported(priv))
@@ -2995,11 +3505,12 @@ static umode_t hp_wmi_hwmon_is_visible(const void *data,
 
 	switch (type) {
 	case hwmon_pwm:
-		if (attr == hwmon_pwm_input && !priv->fan_control_available)
+		if (priv->no_fans ||
+		    (attr == hwmon_pwm_input && !priv->fan_control_available))
 			return 0;
 		return 0644;
 	case hwmon_fan:
-		if (hp_wmi_unsafe_fan_board())
+		if (priv->no_fans || hp_wmi_unsafe_fan_board())
 			return 0;
 		rpm = priv->fan_profile ? priv->fan_profile->get_fan_speed(channel) : -EOPNOTSUPP;
 		if (rpm >= 0)
@@ -3092,6 +3603,8 @@ static int hp_wmi_hwmon_write(struct device *dev, enum hwmon_sensor_types type,
 		}
 		switch (val) {
 		case PWM_MODE_MAX:
+			if (priv->mode != PWM_MODE_MAX)
+				hp_wmi_max_fan_watch(priv);
 			return hp_wmi_commit_fan_settings(priv, PWM_MODE_MAX,
 							priv->cpu_pwm, priv->gpu_pwm);
 		case PWM_MODE_MANUAL:
@@ -3164,6 +3677,8 @@ static void hp_wmi_hwmon_keep_alive_handler(struct work_struct *work)
 	}
 	if (priv->mode == PWM_MODE_AUTO)
 		return;
+	if (priv->mode == PWM_MODE_MAX && priv->max_watch)
+		hp_wmi_max_fan_check(priv);
 	/*
 	 * Re-apply the current hwmon context settings.
 	 * NOTE: hp_wmi_apply_fan_settings will handle the re-scheduling.
@@ -3245,6 +3760,7 @@ static int hp_wmi_setup_fan_settings(struct hp_wmi_hwmon_priv *priv)
 	priv->mode = PWM_MODE_AUTO;
 	priv->fan_profile = NULL;
 	priv->fan_control_available = false;
+	priv->no_fans = false;
 
 	/* Unlisted hardware has no verified manual control; allow RPM monitoring. */
 	if (!hp_wmi_fan_table_supported()) {
@@ -3258,8 +3774,16 @@ static int hp_wmi_setup_fan_settings(struct hp_wmi_hwmon_priv *priv)
 		goto fallback;
 
 	fan_table = (struct victus_s_fan_table *)fan_data;
-	if (fan_table->header.num_fans == 0)
+	if (fan_table->header.num_fans == 0) {
+		/*
+		 * Trust the count only if neither reader finds a fan either, and
+		 * never ask on boards where that may lock the EC.
+		 */
+		priv->no_fans = !hp_wmi_unsafe_fan_board() &&
+			hp_wmi_fan_speed_probe(&victus_s_fan_profile_params) &&
+			hp_wmi_fan_speed_probe(&legacy_fan_profile_params);
 		goto invalid_table;
+	}
 
 	header_size = sizeof(struct victus_s_fan_table_header);
 	entry_size = sizeof(struct victus_s_fan_table_entry);

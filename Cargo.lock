@@ -1533,6 +1533,7 @@ name = "victus-hw"
 version = "2.1.0"
 dependencies = [
  "libloading",
+ "log",
  "nix",
  "serde_json",
  "victus-core",

@@ -119,6 +119,7 @@ pub fn hydrate_live(model: &mut Model) {
     match fetched_state(&socket) {
         Ok(value) => {
             model.hydrate(&value);
+            model.adopt_keys(&value);
             if model.state.initialized
                 && let Err(error) = crate::persist::mirror_daemon(model.offline, &model.host.conf_path, model.host.intel, &model.state)
                 && model.status.is_empty()
@@ -279,6 +280,7 @@ pub(super) fn build_ui(
         nav_ticking: Cell::new(false),
         anim: Cell::new(0.0),
         light_at: Cell::new(None),
+        firmware_at: Cell::new(None),
         fan_at: Cell::new(None),
         curve_cpu: Cell::new(true),
         drag: Cell::new(None),
@@ -459,10 +461,10 @@ pub(super) fn arm_tick(session: &Session) {
     if session.stop.load(Ordering::Relaxed) { return; }
     let model = session.model.borrow();
     let animated = session.visible.load(Ordering::Relaxed) && matches!(model.page, 0 | 3)
-        && model.state.lighting.enabled && effect_is_animated(&model.state.lighting.effect);
+        && model.state.lighting.enabled && !model.host.keyboard_white && effect_is_animated(&model.state.lighting.effect);
     let preview = model.offline && session.charts.has_visible();
     drop(model);
-    let delay = if animated || session.light_at.get().is_some() || session.fan_at.get().is_some() { Duration::from_millis(50) }
+    let delay = if animated || session.light_at.get().is_some() || session.fan_at.get().is_some() || session.firmware_at.get().is_some() { Duration::from_millis(50) }
         else if preview { Duration::from_secs(1) } else { return };
     let due = Instant::now() + delay;
     if session.timer_due.get().is_some_and(|existing| existing <= due) { return; }

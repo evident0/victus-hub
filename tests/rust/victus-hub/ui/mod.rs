@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gtk4::gio::ApplicationFlags;
 use gtk4::glib;
 use gtk4::prelude::*;
-use victus_core::FanMode;
+use victus_core::{FanMode, UndervoltKind};
 
 use super::actions::*;
 use super::maintenance::Release;
@@ -46,6 +46,7 @@ fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
         &Arc::new((Mutex::new(0), Condvar::new())),
     );
     verify_page_parity(&session);
+    verify_undervolt_trial(&session);
     assert!(!session.window.hides_on_close(), "closing the window exits the on-demand UI process");
     toggle(&session);
     assert!(!session.visible.load(std::sync::atomic::Ordering::Relaxed));
@@ -163,6 +164,26 @@ fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
     verify_hardware_variants(&app);
 }
 
+/// The daemon answers "Trial": the user is asked, and closing the window is a no.
+fn verify_undervolt_trial(session: &Session) {
+    let asked = || gtk4::Window::list_toplevels().into_iter().filter_map(|widget| widget.downcast::<gtk4::Window>().ok())
+        .find(|window| window.title().is_some_and(|title| title == "Undervolt") && window.is_visible());
+    session.model.borrow_mut().host.undervolt = (-20, -10);
+    control_result(session, ControlRequest::Undervolt(-90, -10), Ok(format!("{}applied", victus_core::UNDERVOLT_TRIAL)));
+    assert_eq!(session.model.borrow().host.undervolt, (-20, -10), "an unconfirmed undervolt was saved");
+    asked().expect("trial question").close();
+    let (kind, result) = loop {
+        // Changing pages has queued other events.
+        if let BackgroundEvent::Control(kind, result) = session.events_rx.borrow().recv_timeout(Duration::from_secs(5)).unwrap() { break (kind, result); }
+    };
+    assert!(matches!(kind, ControlRequest::UndervoltRevert));
+    control_result(session, kind, result);
+    assert_eq!(session.built.power.uv_core.scale.value(), -20.0);
+    control_result(session, ControlRequest::UndervoltKeep(-90, -10), Ok("kept".into()));
+    assert_eq!(session.model.borrow().host.undervolt, (-90, -10));
+    assert!(session.built.power.uv_apply.is_sensitive());
+}
+
 fn settle_ui() {
     let end = Instant::now() + Duration::from_millis(350);
     while Instant::now() < end {
@@ -259,11 +280,19 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
     for (intel, zones, name) in [(true, 1, "intel-single"), (false, 4, "amd-mux")] {
         let mut model = Model::offline(zones);
         model.host.intel = intel;
+        model.host.undervolt_kind = Some(if intel { UndervoltKind::Intel } else { UndervoltKind::Amd });
         model.host.frequency = Some(crate::FrequencyWindow { lower: 400_000, upper: 5_000_000, minimum: 800_000, maximum: 4_200_000, policies: 8, mixed: true });
         model.host.product = "HP Victus (test board)".into();
         model.host.gpu_name = "NVIDIA GeForce RTX 4060".into();
         model.host.mux = vec![crate::MuxChoice { label: "Hybrid".into(), index: 0 }, crate::MuxChoice { label: "Discrete".into(), index: 1 }];
         model.host.mux_index = 0;
+        if intel { model.state.fan.manual_preset = Some("max".into()); model.state.fan.max_return = "cool".into(); }
+        model.host.gpu_power = !intel;
+        model.host.power_gain = !intel;
+        model.host.battery_limit = !intel;
+        model.host.separate_fans = !intel;
+        if !intel { model.state.fan.custom_enabled = true; model.state.fan.separate_fans = true; }
+        model.state.gpu_power = 2;
         model.state.lighting.enabled = true;
         model.state.power.enabled = true;
         let model = Rc::new(RefCell::new(model));
@@ -273,15 +302,44 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
             &Arc::new(wake), &Rc::new(RefCell::new(None)), &Arc::new((Mutex::new(0), Condvar::new())));
         assert_eq!(session.built.power.stapm.row.is_visible(), !intel);
         assert_eq!(session.built.power.tctl.row.is_visible(), !intel);
-        assert_eq!(session.built.power.uv_wrap.is_visible(), intel);
+        assert!(session.built.power.uv_wrap.is_visible());
+        assert_eq!(session.built.power.uv_cache.row.is_visible(), intel);
+        assert_eq!(session.built.power.uv_core.scale.adjustment().lower(), if intel { -250.0 } else { -30.0 });
+        assert_eq!(session.built.fans.max_row.is_visible(), intel);
+        assert_eq!(session.built.fans.separate_row.is_visible(), !intel);
+        assert_eq!(session.built.fans.separate.is_active(), !intel);
+        assert_eq!(session.built.fans.max_return.selected(), u32::from(intel));
+        session.built.fans.max_return.set_selected(3);
+        assert_eq!(model.borrow().state.fan.max_return, "30");
+        let settings = &session.built.settings;
+        for wrap in [&settings.gpu_wrap, &settings.gain_wrap, &settings.limit_wrap] { assert_eq!(wrap.is_visible(), !intel); }
+        assert!(settings.gpu_buttons[2].has_css_class("on"));
+        settings.gpu_buttons[3].emit_clicked();
+        assert_eq!(model.borrow().state.gpu_power, 3);
+        // Showing the page sends nothing, and no limit is shown as 100 %.
+        assert_eq!((settings.limit.scale.value(), settings.limit.value.value(), settings.gain.scale.value()), (100.0, 100.0, 0.0));
+        assert!(session.firmware_at.get().is_none());
+        settings.limit.scale.set_value(80.0);
+        settings.gain.value.set_value(10.0);
+        assert_eq!(model.borrow().state.battery_limit, 0, "only sent once the slider is still");
+        assert!(session.firmware_at.get().is_some());
+        std::thread::sleep(Duration::from_millis(600));
+        settle_ui();
+        assert_eq!((model.borrow().state.battery_limit, model.borrow().state.power_gain), (80, 10));
+        assert_eq!((settings.limit.value.value(), settings.gain.scale.value()), (80.0, 10.0));
+        assert_eq!([49.6, 95.0, 96.0, 100.0].map(super::actions::battery_limit_from_slider), [50, 95, 0, 0]);
         assert_eq!(session.built.keyboard.zone_row.is_visible(), zones > 1);
         assert_eq!(session.built.home.gpu_name.text(), "RTX 4060");
         assert_eq!(session.built.home.footer_left.text(), "HP Victus");
         assert!(session.built.power.freq_note.text().contains("all 8 CPU policies"));
         assert!(session.built.power.freq_note.text().contains("Current limits differ"));
-        for index in [0, 1, 3, 5] {
+        for index in [0, 1, 2, 3, 5] {
             show_page(&session, index);
             snapshot_ui(&session, &format!("{name}-{}", PAGE_NAMES[index]));
+            if index == 5 && let Some(page) = session.built.settings.limit_wrap.ancestor(gtk4::ScrolledWindow::static_type()).and_downcast::<gtk4::ScrolledWindow>() {
+                page.vadjustment().set_value(f64::MAX);
+                snapshot_ui(&session, &format!("{name}-settings-end"));
+            }
             assert_eq!(session.window.width(), page_width(index));
         }
         session.built.keyboard.idle_enabled.set_active(true);
@@ -451,5 +509,73 @@ fn power_sliders_show_saved_limits_not_the_range_floor() {
     value["power"]["stapm_limit"] = 50_000.into();
     apply_remote_state(&session, &value);
     assert_eq!(shown(&session.built.power.stapm), (42.0, 42.0), "a pending power edit was overwritten");
+    quit(&session);
+}
+
+#[test]
+#[ignore = "requires a GTK display; run under Xvfb"]
+fn per_key_and_white_keyboards_show_only_what_they_can_do() {
+    gtk4::init().unwrap();
+    libadwaita::init().unwrap();
+    configure_font_rendering();
+    let app = libadwaita::Application::new(None, ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk4::gio::Cancellable>).unwrap();
+    let open = |model: Model| {
+        let model = Rc::new(RefCell::new(model));
+        let (_, wake) = UnixStream::pair().unwrap();
+        let session = build_ui(
+            &app, &model, &Arc::new(AtomicUsize::new(0)), &Arc::new(AtomicBool::new(true)),
+            &Arc::new(AtomicBool::new(false)), &Rc::new(RefCell::new(None)),
+            &Arc::new(Mutex::new(Vec::new())), &Arc::new(wake), &Rc::new(RefCell::new(None)),
+            &Arc::new((Mutex::new(0), Condvar::new())),
+        );
+        show_page(&session, 3);
+        settle_ui();
+        session
+    };
+
+    let mut model = Model::offline(1);
+    model.set_keys(victus_hw::sample_keys());
+    model.state.lighting.enabled = true;
+    model.state.lighting.zone_colors = ["#ff0000", "#00ff00", "#0000ff", "#ffffff"].map(str::to_owned).to_vec();
+    let session = open(model);
+    assert_eq!(session.built.keyboard.zone_buttons.len(), 1);
+    assert_eq!(session.window.width(), page_width(3));
+    let area = &session.built.keyboard.visual;
+    let (width, height) = (f64::from(area.width()), f64::from(area.height()));
+    let q = session.model.borrow().host.keys.iter().position(|key| key.label == "Q").unwrap();
+    let (x, y) = (0..height as i32).flat_map(|y| (0..width as i32).map(move |x| (f64::from(x), f64::from(y))))
+        .find(|(x, y)| paint::key_at(width, height, &session.model.borrow().host.keys, *x, *y) == Some(q)).unwrap();
+    super::keyboard::pick_key(&session, x, y);
+    session.built.keyboard.hex.set_text("FF8000");
+    session.built.keyboard.hex.emit_activate();
+    let colors = session.model.borrow().state.lighting.zone_colors.clone();
+    assert_eq!(colors.len(), 90);
+    assert_eq!(colors.iter().enumerate().filter(|(_, color)| *color == "#FF8000").map(|(index, _)| index).collect::<Vec<_>>(), [q]);
+    snapshot_ui(&session, "keyboard-per-key");
+    super::keyboard::pick_key(&session, x, y);
+    assert_eq!(session.zone_target.get(), -1);
+    session.model.borrow_mut().state.lighting.effect = "wave_rainbow".into();
+    refresh_view(&session);
+    snapshot_ui(&session, "keyboard-per-key-rainbow");
+    show_page(&session, 0);
+    snapshot_ui(&session, "home-per-key");
+    session.light_at.set(None);
+    quit(&session);
+
+    let mut model = Model::offline(1);
+    model.host.keyboard_white = true;
+    model.state.lighting.enabled = true;
+    model.state.lighting.effect = "breathing".into();
+    let session = open(model);
+    let page = &session.built.keyboard;
+    assert_eq!(page.effect_ids, ["off", "static"]);
+    assert!(!page.color_box.is_visible() && !page.zone_row.is_visible() && !page.speed_row.is_visible() && !page.color2_box.is_visible());
+    snapshot_ui(&session, "keyboard-white");
+    page.effect_buttons[0].emit_clicked();
+    assert!(!session.model.borrow().state.lighting.enabled);
+    page.effect_buttons[1].emit_clicked();
+    assert!(session.model.borrow().state.lighting.enabled);
+    session.light_at.set(None);
     quit(&session);
 }

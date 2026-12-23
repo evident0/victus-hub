@@ -89,6 +89,56 @@ module_plan() {
 	fi
 }
 
+# Forget one of our old versions. DKMS refuses to remove an entry whose files are
+# partly gone, and such an entry makes later dkms commands fail, so clear up after it.
+drop_version() {
+	local package=$1 old=$2
+	if ! "${SUDO[@]}" dkms remove -m "$package" -v "$old" --all; then
+		printf 'DKMS could not remove %s %s; deleting what is left of it.\n' "$package" "$old" >&2
+	fi
+	"${SUDO[@]}" rm -rf "/var/lib/dkms/$package/$old" "/usr/src/$package-$old"
+}
+
+# Remove versions other than $2 from both places DKMS keeps them. With "broken",
+# only those that have lost their source.
+drop_old_versions() {
+	local package=$1 keep=$2 which=${3:-all} entry old
+	for entry in /var/lib/dkms/"$package"/* /usr/src/"$package"-*; do
+		[ -d "$entry" ] && [ ! -L "$entry" ] || continue
+		case "$entry" in
+			/usr/src/*) old=${entry##*/"$package"-} ;;
+			*) old=${entry##*/} ;;
+		esac
+		# original_module is DKMS's copy of the kernel's own module.
+		[ "$old" != "$keep" ] && [ "$old" != original_module ] || continue
+		if [ "$which" = broken ]; then
+			[ -d "/var/lib/dkms/$package/$old" ] && [ ! -f "/var/lib/dkms/$package/$old/source/dkms.conf" ] || continue
+		fi
+		drop_version "$package" "$old"
+	done
+	# Links to builds that no longer exist.
+	for entry in /var/lib/dkms/"$package"/kernel-*; do
+		if [ -L "$entry" ] && [ ! -e "$entry" ]; then "${SUDO[@]}" rm -f "$entry"; fi
+	done
+}
+
+# DKMS rebuilds every registered package after a kernel update, and the last one
+# to install hp-wmi wins. Name the others; removing them is the owner's choice.
+warn_foreign_hp_wmi() {
+	local conf entry package
+	for conf in /var/lib/dkms/*/*/source/dkms.conf; do
+		[ -f "$conf" ] || continue
+		entry=${conf%/source/dkms.conf}
+		package=${entry%/*}
+		package=${package##*/}
+		[[ "$package" != victus-hub-* ]] || continue
+		grep -Eq '^[[:space:]]*BUILT_MODULE_NAME(\[[0-9]+\])?=["'\'']?hp[-_]wmi["'\'']?[[:space:]]*(#.*)?$' "$conf" || continue
+		printf 'Warning: the DKMS package %s/%s also builds hp-wmi and may replace this driver after a kernel update.\n' "$package" "${entry##*/}" >&2
+		printf '  If you no longer use it: sudo dkms remove %s/%s --all\n' "$package" "${entry##*/}" >&2
+	done
+}
+warn_foreign_hp_wmi
+
 reload_modules=
 for module in hp-wmi hp-kbd-rgb; do
 	package="victus-hub-$module"
@@ -115,6 +165,7 @@ MAKE[0]="make KDIR=/lib/modules/\${kernelver}/build"
 POST_INSTALL="dkms-post-install \${kernelver} $module"
 POST_REMOVE="dkms-post-remove \${kernelver} $module"
 CONF
+		drop_old_versions "$package" "$version" broken
 		if ! "${SUDO[@]}" dkms status -m "$package" -v "$version" | grep -q .; then
 			"${SUDO[@]}" dkms add -m "$package" -v "$version"
 		fi
@@ -126,13 +177,7 @@ CONF
 		fi
 		# Remove previous package versions before installing the new one so only
 		# the current source is selected by future dkms autoinstall invocations.
-		for previous in /usr/src/"$package"-*; do
-			[ -d "$previous" ] || continue
-			[ "$previous" != "$source_dir" ] || continue
-			old_version=${previous##*/$package-}
-			"${SUDO[@]}" dkms remove -m "$package" -v "$old_version" --all
-			"${SUDO[@]}" rm -rf "$previous"
-		done
+		drop_old_versions "$package" "$version"
 		# Retire unmanaged copies from the old installer for this kernel.
 		for old in /lib/modules/"$KERNEL_RELEASE"/extra/"$module".ko{,.xz,.gz,.zst}; do
 			[ ! -f "$old" ] || "${SUDO[@]}" rm -f "$old"

@@ -25,17 +25,43 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   on heat / slow on cooldown), *max* (100%), and *custom* (your
   temperature curves).
 - **Mux switch** Hardware Mux switch support.
-- **Keyboard RGB** — static color and brightness via a custom
-  `hp-kbd-rgb` kernel module. Optional idle-dim when
-  you stop typing.
+- **Keyboard lighting** — colors, effects and brightness for one-zone and
+  four-zone keyboards via a custom `hp-kbd-rgb` kernel module, which also
+  switches white backlights on and off. Per-key keyboards need no module:
+  the daemon talks to HID LampArray keyboards and to HP's Primax keyboards
+  (OMEN 16, OMEN 17 and Transcend 16, 2021 to 2024) directly. Optional
+  idle-dim when you stop typing. The laptop's own backlight key is followed.
 - **Power limits** — set Sustained (sPPT), Fast (fPPT), and Slow limits,
   plus Tctl temperature, through `ryzenadj` for AMD CPUs. Intel CPUs show
   PL1 (long-term) and PL2 (short-term) limits using Linux RAPL.
-- **Intel undervolt** — core and cache voltage offsets below the frequency
-  controls, from -250 to 0 mV. Requires the `msr` kernel module
-  (`sudo modprobe msr`) and unlocked firmware voltage control. Apply errors
-  are shown in the panel; successful offsets are saved but only applied on
-  clicking **Apply undervolt**. Set both offsets to 0 mV to reset them.
+- **GPU power** (in Settings) — Base, Boost (NVIDIA Dynamic Boost), Max (Dynamic Boost and
+  a raised limit), or Auto to go with the power mode. Shown where the
+  firmware has these controls.
+- **Fan mode for each power mode** — Eco, Balanced and Performance can each
+  remember their own fan mode (in Settings).
+- **Separate fans** — in Custom, the CPU and GPU curves can each drive their
+  own fan instead of both following the higher one.
+- **Full fan speed with an end** — Max can return to Auto once the laptop has
+  cooled down, or after 15, 30 or 60 minutes.
+- **Power gain** (in Settings) — up to 15 W more for the CPU and GPU together, as in OMEN
+  Gaming Hub. Shown where the firmware reports such a budget.
+- **Battery limit** (in Settings) — stop charging at 50 to 95 % while the laptop is on. Shown
+  where the firmware can stop charging. The daemon does the watching, so the
+  battery charges normally again when it stops, and while the laptop is off.
+- **Undervolt** — below the frequency controls, shown only on processors whose
+  maker left it open:
+  - Intel: core and cache offsets from -250 to 0 mV. Not on Core Ultra, nor on
+    12th to 14th generation models other than HX, HK and K. Requires the `msr`
+    kernel module (`sudo modprobe msr`).
+  - AMD: one Curve Optimizer offset for all cores, from -30 to 0. Zen 3 and newer
+    Ryzen 9 and HX models. Requires `ryzenadj`.
+
+  The laptop's firmware can still refuse it, or on AMD accept it without effect.
+  Offsets are saved but only applied on clicking **Apply undervolt**; 0 resets
+  them. They are written again after sleep, but never at startup, so that offsets
+  which crash the laptop are gone after a restart. An Intel offset below -50 mV,
+  and any lower AMD offset, is first tried for 60 seconds and taken back unless
+  you choose **Keep**.
 - **Sensors** — live CPU/GPU temperatures, fan RPM, power draw, and
   utilization.
 - **Keyboard control shortcuts** Keyboard shortcuts for lighting and performance mode. 
@@ -82,8 +108,8 @@ older kernel does not add the missing API. Secure Boot automatic signing
 also requires DKMS 3 or newer and a shim/MOK-capable boot chain; Arch systems
 using only custom firmware keys need their own key-enrollment setup.
 
-RGB is optional: if `hp-kbd-rgb` cannot load (for example on a keyboard without
-supported RGB), installation continues with a message and disables its boot
+RGB is optional: if `hp-kbd-rgb` cannot load (for example on a per-key keyboard,
+which the daemon lights without it, or one without a backlight), installation continues with a message and disables its boot
 autoload entry. Fan control and the rest of the app can still be installed.
 Driver compilation/signing errors are reported as installation failures.
 
@@ -125,6 +151,19 @@ still cause a build failure; inspect `/var/lib/dkms/` build logs and boot the
 previous working kernel until the driver is updated. The low-level scripts
 under `kernel/*/scripts/` remain single-kernel development helpers; use the
 main installer for DKMS-managed distribution installs.
+
+## Command line
+
+`victus-hubctl` controls the daemon from scripts and key bindings. It needs no
+root, only an unlocked local session:
+
+```bash
+victus-hubctl status
+victus-hubctl profile performance
+victus-hubctl fan max
+victus-hubctl battery-limit 80
+victus-hubctl --help
+```
 
 ## Uninstalling
 
@@ -230,14 +269,17 @@ xvfb-run -a env GDK_BACKEND=x11 GSK_RENDERER=cairo G_DEBUG=fatal-warnings cargo 
   -- --ignored --nocapture
 ```
 
+`per_key_and_white_keyboards_show_only_what_they_can_do` covers per-key and
+white keyboards in the same way.
+
 To save page screenshots, add `VICTUS_HUB_UI_SNAPSHOTS=/tmp/victus-ui-snapshots`
 to the environment in that command. Screenshots include default pages and
 alternate power, fan, lighting, and hardware configurations.
 
 ## Project Structure
 
-The workspace produces three application binaries: the GTK UI, the per-user
-tray, and the root daemon.
+The workspace produces four application binaries: the GTK UI, the per-user
+tray, the root daemon, and `victus-hubctl` for the command line.
 
 - **`crates/victus-hub/`** — the GTK GUI. The user runs this unprivileged. It
   sends desired state (fan curves, lighting, power policy) to the daemon
@@ -251,7 +293,7 @@ tray, and the root daemon.
   (`victus-hubd.service`), listens on `/run/victus-hubd/victus-hub.sock`,
   owns the control loops, and persists last policy under
   `/var/lib/victus-hubd/` so fans, lighting, and power limits keep working
-  with the UI closed (a CLI can use the same socket later).
+  with the UI closed.
 - **`kernel/`** — All custom kernel modules.
 
 ## Credits

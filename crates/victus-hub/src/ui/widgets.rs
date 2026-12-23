@@ -287,6 +287,8 @@ impl MessageDialog {
         }
     }
 
+    pub fn window(&self) -> &gtk4::Window { &self.window }
+
     pub fn present(&self) { self.window.present(); }
 }
 
@@ -384,6 +386,22 @@ pub fn slider(title: &str, min: f64, max: f64, step: f64) -> Slider {
     well.add_css_class("power-spin");
     row.append(&well);
     Slider { scale, value, unit, divisor, row }
+}
+
+/// Scrolling the page must not change a value the pointer happens to cross.
+pub fn scroll_past(row: &Box) {
+    let wheel = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
+    wheel.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let weak = row.downgrade();
+    wheel.connect_scroll(move |wheel, _, dy| {
+        if let Some(page) = weak.upgrade().and_then(|row| row.ancestor(ScrolledWindow::static_type())).and_downcast::<ScrolledWindow>() {
+            let pixels = if wheel.unit() == gtk4::gdk::ScrollUnit::Surface { dy } else { dy * 60.0 };
+            let position = page.vadjustment();
+            position.set_value(position.value() + pixels);
+        }
+        gtk4::glib::Propagation::Stop
+    });
+    row.add_controller(wheel);
 }
 
 pub fn switch() -> Switch {

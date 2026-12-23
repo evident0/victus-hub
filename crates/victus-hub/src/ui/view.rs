@@ -16,7 +16,7 @@ use super::graph;
 use super::host::refresh_frequency;
 use super::keyboard::{ignores_color, needs_color2, sync_color_entries};
 use super::labels::{
-    accent_hex, accent_rgb, curve_points, fan_description, fan_mode_key,
+    accent_hex, accent_rgb, max_return_index, curve_points, fan_description, fan_mode_key,
     light_subtitle, mark_key, mode_name, power_subtitle, program_frequency_slider, program_power_slider,
 };
 use super::maintenance::{show_diagnostics, show_release, show_startup_release};
@@ -61,6 +61,9 @@ pub(super) fn on_tick(session: &Session) {
     }
     if take_due(&session.light_at) {
         flush_lighting(session);
+    }
+    if take_due(&session.firmware_at) {
+        super::actions::flush_firmware(session);
     }
     if take_due(&session.fan_at) {
         flush_fan(session);
@@ -188,7 +191,7 @@ pub(super) fn note_save(session: &Session, saved: Result<(), String>) {
 pub(super) fn tick_animation(session: &Session) {
     let (enabled, effect, speed) = {
         let model = session.model.borrow();
-        (model.state.lighting.enabled, model.state.lighting.effect.clone(), model.state.lighting.speed)
+        (model.state.lighting.enabled && !model.host.keyboard_white, model.state.lighting.effect.clone(), model.state.lighting.speed)
     };
     if matches!(session.page.load(Ordering::Relaxed), 0 | 3) && enabled && effect_is_animated(&effect) {
         session.anim.set(session.anim.get() + step_increment(speed, 0.05));
@@ -226,6 +229,14 @@ pub(super) fn refresh_view(session: &Session) {
     ));
     session.built.fans.info.set_text(fan_description(mode));
     session.built.power.head_status.set_text(&power_head(&model.snapshot));
+    widgets::mark(&session.built.settings.gpu_buttons, usize::try_from(model.state.gpu_power).ok());
+    if session.firmware_at.get().is_none() {
+        let limit = if model.state.battery_limit == 0 { 100 } else { model.state.battery_limit };
+        let suppressed = session.suppress.replace(true);
+        super::labels::program_power_slider(&session.built.settings.limit, f64::from(limit));
+        super::labels::program_power_slider(&session.built.settings.gain, f64::from(model.state.power_gain));
+        session.suppress.set(suppressed);
+    }
     let mux_index = model.host.mux.iter().position(|choice| choice.index == model.host.mux_index);
     drop(model);
     widgets::mark(&session.built.home.profile_buttons, usize::try_from(profile.clamp(0, 2)).ok());
@@ -234,9 +245,13 @@ pub(super) fn refresh_view(session: &Session) {
     session.built.home.curve_row.set_visible(mode == FanMode::Custom);
     session.built.fans.editor.set_visible(mode == FanMode::Custom);
     session.built.fans.info.set_visible(mode != FanMode::Custom);
+    session.built.fans.max_row.set_visible(mode == FanMode::Max);
     widgets::mark(&[session.built.fans.cpu_link.clone(), session.built.fans.gpu_link.clone()], Some(usize::from(!session.curve_cpu.get())));
     widgets::mark(&session.built.home.mux_buttons, mux_index);
-    let effect_index = if enabled {
+    let white = session.model.borrow().host.keyboard_white;
+    let effect_index = if enabled && white {
+        Some(1)
+    } else if enabled {
         session.built.keyboard.effect_ids.iter().position(|id| id == &effect)
     } else {
         Some(0)
@@ -245,20 +260,24 @@ pub(super) fn refresh_view(session: &Session) {
     let zone_index = if session.zone_target.get() < 0 {
         session.built.keyboard.zone_buttons.len().checked_sub(1)
     } else {
-        usize::try_from(session.zone_target.get()).ok()
+        // No button stands for a single key.
+        usize::try_from(session.zone_target.get()).ok().filter(|_| session.model.borrow().host.keys.is_empty())
     };
     widgets::mark(&session.built.keyboard.zone_buttons, zone_index);
-    let animated = enabled && effect_is_animated(&effect);
-    session.built.keyboard.color_box.set_visible(enabled && !ignores_color(&effect));
+    let animated = enabled && !white && effect_is_animated(&effect);
+    session.built.keyboard.color_box.set_visible(enabled && !white && !ignores_color(&effect));
     session.built.keyboard.zone_row.set_visible(enabled && !ignores_color(&effect) && session.model.borrow().zones > 1);
     let zones = session.model.borrow().zones;
-    let head = if enabled {
-        format!("{zones} zone{} · {}", if zones == 1 { "" } else { "s" }, effect.replace('_', " "))
+    let head = if white {
+        format!("White backlight · {}", if enabled { "on" } else { "off" })
+    } else if enabled {
+        let part = if session.model.borrow().host.keys.is_empty() { "zone" } else { "key" };
+        format!("{zones} {part}{} · {}", if zones == 1 { "" } else { "s" }, effect.replace('_', " "))
     } else {
         "off".into()
     };
     session.built.keyboard.head_status.set_text(&head);
-    session.built.keyboard.color2_box.set_visible(enabled && needs_color2(&effect));
+    session.built.keyboard.color2_box.set_visible(enabled && !white && needs_color2(&effect));
     session.built.keyboard.speed_row.set_visible(animated);
     if session.accent_profile.get() != Some(profile) {
         let color = accent_hex(profile);
@@ -321,6 +340,7 @@ pub(super) fn apply_remote_state(session: &Session, value: &serde_json::Value) {
     }
     *session.applied_power.borrow_mut() = remote_power;
     session.built.settings.battery.set_active(model.state.battery_power_save);
+    session.built.settings.fan_modes.set_active(model.state.fan.mode_per_profile);
     session.built.settings.nvidia.set_active(model.state.disable_nvidia_queries);
     session.built.settings.hardware.set_active(model.state.hardware_shortcuts);
     if session.light_at.get().is_none() && model.state.lighting != old.lighting {
@@ -332,6 +352,8 @@ pub(super) fn apply_remote_state(session: &Session, value: &serde_json::Value) {
     }
     session.built.fans.response.set_selected(u32::from(model.state.fan.curve_response == CURVE_RESPONSE_AGGRESSIVE));
     session.built.fans.min_change.set_value(model.state.fan.min_fan_change_pct);
+    session.built.fans.separate.set_active(model.state.fan.separate_fans);
+    session.built.fans.max_return.set_selected(max_return_index(&model.state.fan));
     let save_lighting = session.light_at.get().is_none() && model.state.lighting != old.lighting;
     let lighting = model.state.lighting.clone();
     let offline = model.offline;

@@ -6,7 +6,7 @@ use gtk4::prelude::*;
 use victus_core::{FanMode, CURVE_RESPONSE_AGGRESSIVE, CURVE_RESPONSE_SMOOTH};
 
 use super::actions::{
-    apply_fan_mode, apply_frequency, apply_power, apply_undervolt, confirm_mux, refresh_power_actions,
+    apply_fan_mode, apply_frequency, apply_power, apply_undervolt, commit, confirm_mux, refresh_power_actions,
     select_profile, show_page,
 };
 use super::curve::{
@@ -96,9 +96,11 @@ fn wire_home(session: &Rc<Session>) {
 }
 
 fn wire_power(session: &Rc<Session>) {
+    // A curve offset has no unit.
+    let core_unit = if session.model.borrow().host.undervolt_kind == Some(victus_core::UndervoltKind::Amd) { "" } else { "mV" };
     for (slider, unit) in [(&session.built.power.stapm, "W"), (&session.built.power.fast, "W"), (&session.built.power.slow, "W"),
         (&session.built.power.tctl, "°C"), (&session.built.power.reapply, "s"), (&session.built.power.freq_min, "MHz"),
-        (&session.built.power.freq_max, "MHz"), (&session.built.power.uv_core, "mV"), (&session.built.power.uv_cache, "mV")] {
+        (&session.built.power.freq_max, "MHz"), (&session.built.power.uv_core, core_unit), (&session.built.power.uv_cache, "mV")] {
         bind_power_label(session, slider, unit);
         let weak = Rc::downgrade(session);
         slider.scale.connect_value_changed(move |_| {
@@ -118,6 +120,19 @@ fn wire_power(session: &Rc<Session>) {
     on_click(session, &session.built.power.apply, apply_power);
     on_click(session, &session.built.power.freq_apply, apply_frequency);
     on_click(session, &session.built.power.uv_apply, apply_undervolt);
+    for (slider, unit) in [(&session.built.settings.limit, "%"), (&session.built.settings.gain, "W")] {
+        bind_power_label(session, slider, unit);
+        let weak = Rc::downgrade(session);
+        slider.scale.connect_value_changed(move |_| {
+            if let Some(session) = weak.upgrade().filter(|session| !session.suppress.get()) { super::actions::schedule_firmware(&session); }
+        });
+    }
+    for (level, button) in (0..).zip(&session.built.settings.gpu_buttons) {
+        on_click(session, button, move |session| {
+            if commit(session, &format!("gpu-power\t{level}")) { session.model.borrow_mut().state.gpu_power = level; }
+            refresh_view(session);
+        });
+    }
 }
 
 fn bind_power_label(session: &Rc<Session>, slider: &widgets::Slider, unit: &'static str) {
@@ -184,6 +199,28 @@ fn wire_fans(session: &Rc<Session>) {
         let response = if dropdown.selected() == 1 { CURVE_RESPONSE_AGGRESSIVE } else { CURVE_RESPONSE_SMOOTH };
         response.clone_into(&mut session.model.borrow_mut().state.fan.curve_response);
         schedule_fan_if_custom(&session);
+    });
+    let weak = Rc::downgrade(session);
+    session.built.fans.separate.connect_active_notify(move |switch| {
+        let Some(session) = weak.upgrade() else { return };
+        if session.suppress.get() { return; }
+        session.model.borrow_mut().state.fan.separate_fans = switch.is_active();
+        schedule_fan_if_custom(&session);
+    });
+    let weak = Rc::downgrade(session);
+    session.built.settings.fan_modes.connect_active_notify(move |switch| {
+        let Some(session) = weak.upgrade() else { return };
+        if session.suppress.get() { return; }
+        session.model.borrow_mut().state.fan.mode_per_profile = switch.is_active();
+        super::actions::schedule(&session, false);
+    });
+    let weak = Rc::downgrade(session);
+    session.built.fans.max_return.connect_selected_notify(move |dropdown| {
+        let Some(session) = weak.upgrade() else { return };
+        if session.suppress.get() { return; }
+        let Some(choice) = victus_core::MAX_RETURNS.get(dropdown.selected() as usize) else { return };
+        (*choice).clone_into(&mut session.model.borrow_mut().state.fan.max_return);
+        super::actions::schedule(&session, false);
     });
     let weak = Rc::downgrade(session);
     session.built.fans.min_change.connect_value_changed(move |spin| {

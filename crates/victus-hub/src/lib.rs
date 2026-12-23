@@ -13,8 +13,8 @@ use serde_json::Value;
 pub mod legacy;
 mod persist;
 use victus_core::{
-    config_to_value, fan_mode_steps, keys_for_page, lighting_to_value, power_to_value, release_is_newer, render_markdown,
-    state_from_value, zone_for_key, DaemonState, FanConfig, FanMode, LightingSettings, SensorSnapshot, PROGRAM_VERSION,
+    config_to_value, fan_mode_steps, keys_for_page, keys_from_value, lighting_to_value, power_to_value, release_is_newer, render_markdown,
+    state_from_value, zone_for_key, DaemonState, FanConfig, FanMode, KeySpot, LightingSettings, SensorSnapshot, PROGRAM_VERSION,
 };
 
 pub const PAGES: [&str; 6] = ["Home", "Power", "Fans", "Keyboard", "Sensors", "Settings"];
@@ -91,6 +91,10 @@ pub struct MuxChoice {
 pub struct HostView {
     pub intel: bool,
     pub keyboard: bool,
+    /// White backlight: on and off only.
+    pub keyboard_white: bool,
+    /// The keys of a per-key keyboard, one zone each. Empty for any other.
+    pub keys: Vec<KeySpot>,
     pub fan_modes: Vec<String>,
     pub frequency: Option<FrequencyWindow>,
     pub frequency_error: String,
@@ -102,7 +106,16 @@ pub struct HostView {
     pub mux_index: i32,
     pub product: String,
     pub gpu_name: String,
+    /// The firmware lets the GPU's power be chosen.
+    pub gpu_power: bool,
+    /// The firmware reports a budget shared by the CPU and the GPU.
+    pub power_gain: bool,
+    /// The firmware can stop charging.
+    pub battery_limit: bool,
+    /// The GPU has a fan of its own.
+    pub separate_fans: bool,
     pub undervolt: (i32, i32),
+    pub undervolt_kind: Option<victus_core::UndervoltKind>,
 }
 
 impl Default for HostView {
@@ -110,6 +123,8 @@ impl Default for HostView {
         Self {
             intel: false,
             keyboard: true,
+            keyboard_white: false,
+            keys: Vec::new(),
             fan_modes: ["auto", "smart", "max", "custom"].into_iter().map(str::to_owned).collect(),
             frequency: None,
             frequency_error: String::new(),
@@ -121,7 +136,12 @@ impl Default for HostView {
             mux_index: -1,
             product: String::new(),
             gpu_name: String::new(),
+            gpu_power: false,
+            power_gain: false,
+            battery_limit: false,
+            separate_fans: false,
             undervolt: (0, 0),
+            undervolt_kind: None,
         }
     }
 }
@@ -174,6 +194,20 @@ impl Model {
         if let Some(profile) = value.get("profile").and_then(Value::as_i64).filter(|index| (0..=2).contains(index)) {
             self.profile = profile as i32;
         }
+    }
+
+    /// Take over the daemon's per-key keyboard, which has no zone LEDs to find
+    /// here. Only before the pages are built, because they depend on it.
+    pub fn adopt_keys(&mut self, value: &Value) {
+        let keys = value.pointer("/capabilities/keyboard_keys").map(keys_from_value).unwrap_or_default();
+        if !keys.is_empty() { self.set_keys(keys); }
+    }
+
+    pub fn set_keys(&mut self, keys: Vec<KeySpot>) {
+        self.zones = keys.len() as i32;
+        self.host.keyboard = true;
+        self.host.keyboard_white = false;
+        self.host.keys = keys;
     }
 
     pub fn select_fan_mode(&mut self, mode: FanMode) -> Vec<String> {

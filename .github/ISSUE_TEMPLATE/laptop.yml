@@ -1,0 +1,44 @@
+name: Laptop report
+description: Tell us what works, or does not, on your OMEN or Victus
+title: "Board XXXX: "
+body:
+  - type: input
+    id: board
+    attributes:
+      label: Board
+      description: "The output of: cat /sys/class/dmi/id/board_name"
+      placeholder: 8BD4
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: "The output of: cat /sys/class/dmi/id/product_name"
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What did you try, and did it work?
+      description: Tick what works. Leave the rest and describe it below.
+      options:
+        - label: Eco, Balanced and Performance change the power or the fans
+        - label: Fan speeds are shown
+        - label: Fans on Max, and back on Auto
+        - label: Custom fan curve
+        - label: Each curve drives its own fan (Separate fans)
+        - label: Keyboard lighting
+        - label: GPU power
+        - label: Power gain
+        - label: Battery limit stops and restarts charging
+        - label: Graphics mode, after a restart
+  - type: textarea
+    id: problems
+    attributes:
+      label: What does not work, or is not offered?
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings → Diagnostics writes a report into your Documents folder. It contains logs, so read it before you paste it here.

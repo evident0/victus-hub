@@ -36,9 +36,15 @@ fn main() {
     let signals = blocked_signals();
     let gpu = victus_hubd::gpu::GpuMonitor::start();
     let profile = Arc::new(AtomicI32::new(-1));
-    let platform = SysPlatform::installed().with_caches(Arc::clone(&gpu), Arc::clone(&profile));
-    let sampler = Arc::new(Mutex::new(SysPlatform::installed().with_caches(Arc::clone(&gpu), Arc::clone(&profile))));
-    let commands = Arc::new(Mutex::new(SysPlatform::installed().with_caches(Arc::clone(&gpu), Arc::clone(&profile))));
+    // A keyboard with LEDs from the kernel module is lit through the firmware.
+    let keyboard = victus_hw::PerKeyKeyboard::start(victus_hw::HidPaths::default(), || {
+        let leds = Path::new("/sys/class/leds");
+        !victus_hw::keyboard_lighting_supported(leds) && !victus_hw::keyboard_white_only(leds)
+    });
+    let installed = || SysPlatform::installed().with_caches(Arc::clone(&gpu), Arc::clone(&profile)).with_keyboard(Arc::clone(&keyboard));
+    let platform = installed();
+    let sampler = Arc::new(Mutex::new(installed()));
+    let commands = Arc::new(Mutex::new(installed()));
     if let Some(index) = victus_hubd::system::read_system_profile(Path::new("/etc/tuned/active_profile")) {
         profile.store(index, Ordering::Relaxed);
     }
@@ -75,7 +81,13 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(1);
     }
-    runtime.lock().expect("runtime lock").prepare_sleep();
+    {
+        let mut guard = runtime.lock().expect("runtime lock");
+        guard.finish_undervolt();
+        guard.release_battery();
+        guard.prepare_sleep();
+    }
+    keyboard.stop();
     gpu.stop();
 }
 
@@ -206,7 +218,12 @@ fn spawn_loops(runtime: Arc<Mutex<Runtime<SysPlatform>>>, commands: Arc<Mutex<Sy
                 (guard.fan_needs_gpu_temp(), guard.nvidia_queries_disabled(), guard.is_suspended())
             };
             gpu.policy(policy.0, policy.1, policy.2);
-            fan_runtime.lock().expect("runtime lock").fan_poll(mono());
+            {
+                let mut guard = fan_runtime.lock().expect("runtime lock");
+                guard.fan_poll(mono());
+                // Not after the main thread has let the battery charge again.
+                if !fan_stop.load(Ordering::Relaxed) { guard.battery_poll(mono()); }
+            }
             thread::sleep(Duration::from_secs(1));
         }
     });
@@ -238,6 +255,16 @@ fn spawn_loops(runtime: Arc<Mutex<Runtime<SysPlatform>>>, commands: Arc<Mutex<Sy
                     if let Some((minimum, maximum)) = frequency {
                         if let Err(error) = worker.cpu_frequency(minimum, maximum) { log::error!("cpu frequency apply failed: {error}"); }
                     }
+                }
+            }
+            let overdue = power_runtime.lock().expect("runtime lock").undervolt_overdue(Instant::now()).is_some();
+            if overdue {
+                let mut worker = commands.lock().expect("command worker");
+                let mut current = power_runtime.lock().expect("runtime lock");
+                // It may have been kept or replaced while waiting for the worker.
+                if current.undervolt_overdue(Instant::now()).is_some()
+                    && let Err(error) = current.revert_undervolt(&mut worker, Instant::now()) {
+                    log::error!("undervolt trial could not be ended: {error}");
                 }
             }
             thread::sleep(Duration::from_secs(1));

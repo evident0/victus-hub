@@ -12,6 +12,7 @@ fn sample_fan() -> FanConfig {
         min_fan_change_pct: 2.0,
         smart_enabled: false,
         curve_response: "smooth".into(),
+        ..FanConfig::default()
     }
 }
 

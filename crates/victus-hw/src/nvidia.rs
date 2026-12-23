@@ -1,10 +1,13 @@
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::sysfs::{hwmon_dirs, read_int, read_text};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NvidiaFields {
+    /// Not measured on purpose: no program uses the GPU and it may fall asleep.
+    pub idle: bool,
     pub temp_c: Option<f64>,
     pub temp_source: String,
     pub power_w: Option<f64>,
@@ -16,6 +19,7 @@ pub struct NvidiaFields {
 impl Default for NvidiaFields {
     fn default() -> Self {
         Self {
+            idle: false,
             temp_c: None,
             temp_source: String::new(),
             power_w: None,
@@ -146,15 +150,35 @@ pub fn runtime_suspended(status_file: Option<&Path>) -> bool {
     status_file.and_then(read_text).is_some_and(|text| text.eq_ignore_ascii_case("suspended"))
 }
 
-/// Load `libnvidia-ml.so.1` only when a caller asks. Tests never call this.
-pub struct Nvml {
-    library: libloading::Library,
+/// Whether an NVML session may be ended now. `nvmlShutdown` is an ioctl the
+/// driver resumes a sleeping GPU to serve, so closing a session in D3 wakes the
+/// card it was closed for. A session the GPU went to sleep with stays valid.
+/// An unreadable status counts as awake.
+pub fn nvml_may_close(status_file: Option<&Path>) -> bool {
+    !status_file.and_then(read_text).is_some_and(|text| text.eq_ignore_ascii_case("suspended") || text.eq_ignore_ascii_case("suspending"))
 }
+
+/// An NVML session. `libnvidia-ml.so.1` is loaded only when a caller asks.
+pub struct Nvml {
+    library: &'static libloading::Library,
+}
+
+/// The library stays loaded for the life of the process. It keeps an eventfd
+/// from its first `nvmlInit_v2` and reuses it, but never closes it: loading the
+/// library again for every session would leave one more behind each time.
+static NVML_LIBRARY: OnceLock<libloading::Library> = OnceLock::new();
 
 impl Nvml {
     pub fn open() -> Option<Self> {
+        Self::open_library(&NVML_LIBRARY, "libnvidia-ml.so.1".as_ref())
+    }
+
+    fn open_library(loaded: &'static OnceLock<libloading::Library>, name: &std::ffi::OsStr) -> Option<Self> {
         unsafe {
-            let library = libloading::Library::new("libnvidia-ml.so.1").ok()?;
+            if loaded.get().is_none() {
+                let _ = loaded.set(libloading::Library::new(name).ok()?);
+            }
+            let library = loaded.get()?;
             let init: libloading::Symbol<unsafe extern "C" fn() -> i32> = library.get(b"nvmlInit_v2").ok()?;
             if init() != 0 {
                 return None;

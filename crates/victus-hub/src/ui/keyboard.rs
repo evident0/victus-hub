@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::DrawingArea;
-use victus_core::{lighting_frames, normalize_lighting_settings};
+use victus_core::{key_frames, normalize_lighting_settings, normalize_zone_colors};
 
 use crate::Model;
 use super::actions::schedule;
@@ -30,6 +30,7 @@ pub(super) fn wire(session: &Rc<Session>) {
             sync_color_entries(session);
         });
     }
+    if !session.model.borrow().host.keys.is_empty() { wire_keys(session); }
     bind_hex(session, &session.built.keyboard.hex, false);
     bind_hex(session, &session.built.keyboard.hex2, true);
     bind_strip(session, &session.built.keyboard.hue, true);
@@ -90,6 +91,32 @@ pub(super) fn wire(session: &Rc<Session>) {
         });
         area.add_controller(click);
     }
+}
+
+/// Click a key to colour it alone, and once more to go back to all keys.
+fn wire_keys(session: &Rc<Session>) {
+    let area = &session.built.keyboard.visual;
+    let click = gtk4::GestureClick::new();
+    click.set_button(1);
+    let weak = Rc::downgrade(session);
+    click.connect_pressed(move |_, _, x, y| {
+        if let Some(session) = weak.upgrade() { pick_key(&session, x, y); }
+    });
+    area.add_controller(click);
+}
+
+pub(super) fn pick_key(session: &Session, x: f64, y: f64) {
+    let area = &session.built.keyboard.visual;
+    let key = {
+        let model = session.model.borrow();
+        let settings = &model.state.lighting;
+        if !settings.enabled || ignores_color(&settings.effect) { return; }
+        paint::key_at(f64::from(area.width()), f64::from(area.height()), &model.host.keys, x, y)
+    };
+    let Some(key) = key.and_then(|key| i32::try_from(key).ok()) else { return };
+    session.zone_target.set(if session.zone_target.get() == key { -1 } else { key });
+    refresh_view(session);
+    sync_color_entries(session);
 }
 
 fn bind_hex(session: &Rc<Session>, entry: &gtk4::Entry, secondary: bool) {
@@ -166,6 +193,7 @@ fn select_effect(session: &Session, id: &str) {
         let mut model = session.model.borrow_mut();
         model.state.lighting.enabled = id != "off";
         if id != "off" { id.clone_into(&mut model.state.lighting.effect); }
+        if model.host.keyboard_white { model.state.lighting.brightness = 255; }
     }
     schedule(session, true);
     refresh_view(session);
@@ -197,10 +225,10 @@ fn assign_hex(session: &Session, hex: &str, secondary: bool, from_entry: bool) {
 }
 
 fn assign_color(model: &mut Model, target: i32, hex: String) {
-    let zones = usize::try_from(model.zones.max(1)).unwrap_or(1);
+    let zones = model.zones.max(1);
     let settings = &mut model.state.lighting;
-    if settings.zone_colors.len() < zones {
-        settings.zone_colors.resize(zones, settings.color.clone());
+    if settings.zone_colors.len() < usize::try_from(zones).unwrap_or(1) {
+        settings.zone_colors = normalize_zone_colors(&settings.color, &settings.zone_colors, zones);
     }
     if target < 0 {
         settings.color.clone_from(&hex);
@@ -214,10 +242,20 @@ fn assign_color(model: &mut Model, target: i32, hex: String) {
 
 pub(super) fn paint_keys(session: &Session, cr: &gtk4::cairo::Context, width: i32, height: i32, compact: bool) {
     let model = session.model.borrow();
-    let settings = normalize_lighting_settings(&model.state.lighting, model.zones);
-    let frames = lighting_frames(&settings, model.zones, session.anim.get());
+    let mut settings = normalize_lighting_settings(&model.state.lighting, model.zones);
+    if model.host.keyboard_white {
+        settings.effect = "static".into();
+        settings.color = "#e8e8e8".into();
+    }
+    let keys = &model.host.keys;
+    let frames = key_frames(&settings, model.zones, session.anim.get(), keys);
     let zones = model.zones;
     let enabled = settings.enabled;
+    if !keys.is_empty() {
+        let selected = usize::try_from(session.zone_target.get()).ok().filter(|_| !compact && enabled && !ignores_color(&settings.effect));
+        paint::per_key_keyboard(cr, f64::from(width), f64::from(height), compact, keys, enabled, &frames, selected);
+        return;
+    }
     drop(model);
     paint::keyboard(cr, f64::from(width), f64::from(height), compact, zones, enabled, &frames);
 }
