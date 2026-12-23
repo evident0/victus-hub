@@ -296,6 +296,13 @@ impl Platform for SysPlatform {
         log::info!("[fan-control] pwm {value}/255");
         write_pwm(self.hwmon().as_deref(), value)
     }
+    fn pwms(&mut self, cpu: i32, gpu: i32) -> HubResult<String> {
+        log::info!("[fan-control] pwm {cpu}/255, GPU fan {gpu}/255");
+        victus_hw::write_pwms(self.hwmon().as_deref(), cpu, gpu)
+    }
+    fn separate_fans(&self) -> bool {
+        victus_hw::has_separate_fans(self.hwmon().as_deref())
+    }
     fn keyboard_color(&mut self, zone: Option<i32>, red: u8, green: u8, blue: u8) -> HubResult<String> {
         if let Some((_, keys)) = self.per_key() {
             let count = keys.len();

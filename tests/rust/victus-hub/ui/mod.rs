@@ -289,6 +289,8 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         model.host.gpu_power = !intel;
         model.host.power_gain = !intel;
         model.host.battery_limit = !intel;
+        model.host.separate_fans = !intel;
+        if !intel { model.state.fan.custom_enabled = true; model.state.fan.separate_fans = true; }
         model.state.gpu_power = 2;
         model.state.lighting.enabled = true;
         model.state.power.enabled = true;
@@ -301,6 +303,8 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         assert_eq!(session.built.power.tctl.row.is_visible(), !intel);
         assert_eq!(session.built.power.uv_wrap.is_visible(), intel);
         assert_eq!(session.built.fans.max_row.is_visible(), intel);
+        assert_eq!(session.built.fans.separate_row.is_visible(), !intel);
+        assert_eq!(session.built.fans.separate.is_active(), !intel);
         assert_eq!(session.built.fans.max_return.selected(), u32::from(intel));
         session.built.fans.max_return.set_selected(3);
         assert_eq!(model.borrow().state.fan.max_return, "30");

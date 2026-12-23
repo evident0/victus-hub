@@ -77,6 +77,8 @@ pub struct Fans {
     pub chart: DrawingArea,
     pub response: DropDown,
     pub min_change: SpinButton,
+    pub separate: Switch,
+    pub separate_row: Box,
     pub max_row: Box,
     pub max_return: DropDown,
 }
@@ -265,7 +267,7 @@ pub fn build(model: &crate::Model) -> Built {
     stack.set_vexpand(true);
     let (home_page, home) = home(model);
     let (power_page, power) = power(&model.host);
-    let (fans_page, fans) = fans(&model.host.fan_modes);
+    let (fans_page, fans) = fans(&model.host);
     let (keyboard_page, keyboard) = keyboard(model.zones, model.host.keyboard_white);
     let (sensors_page, sensors) = sensors();
     let (settings_page, settings) = settings(&model.host.product);
@@ -600,7 +602,8 @@ fn power(host: &crate::HostView) -> (Box, Power) {
     (page, power)
 }
 
-fn fans(modes: &[String]) -> (Box, Fans) {
+fn fans(host: &crate::HostView) -> (Box, Fans) {
+    let modes = &host.fan_modes;
     let page = column();
     let (head_row, _, head_status) = head("Fans");
     head_status.set_max_width_chars(60);
@@ -648,6 +651,10 @@ fn fans(modes: &[String]) -> (Box, Fans) {
     editor.append(&chart);
     editor.append(&response_row);
     editor.append(&min_row);
+    let separate = widgets::switch();
+    let separate_row = settings_row("Separate fans", "Each curve drives its own fan. Off, both fans follow the higher one", &separate);
+    separate_row.set_visible(host.separate_fans);
+    editor.append(&separate_row);
     page.append(&editor);
     let max_return = widgets::dropdown(&["Never", "When cool", "After 15 min", "After 30 min", "After 60 min"]);
     let max_row = settings_row("Return to Auto", "Cool means below 60 °C for two minutes", &max_return);
@@ -665,7 +672,7 @@ fn fans(modes: &[String]) -> (Box, Fans) {
     info.set_vexpand(true);
     info.set_yalign(0.0);
     page.append(&info);
-    let fans = Fans { head_status, mode_keys, mode_buttons, editor, info, cpu_link, gpu_link, chart, response, min_change, max_row, max_return };
+    let fans = Fans { head_status, mode_keys, mode_buttons, editor, info, cpu_link, gpu_link, chart, response, min_change, separate, separate_row, max_row, max_return };
     (page, fans)
 }
 

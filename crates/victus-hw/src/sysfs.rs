@@ -50,12 +50,21 @@ pub fn write_pwm_enable(hwmon: Option<&Path>, mode: i32) -> HubResult<String> {
     write_sysfs(&hwmon.join("pwm1_enable"), &mode.to_string())
 }
 
+/// Whether the GPU has a fan of its own that can be set.
+pub fn has_separate_fans(hwmon: Option<&Path>) -> bool {
+    hwmon.is_some_and(|hwmon| hwmon.join("pwm2").exists() && hwmon.join("fan2_input").exists())
+}
+
 pub fn write_pwm(hwmon: Option<&Path>, pwm: i32) -> HubResult<String> {
+    write_pwms(hwmon, pwm, pwm)
+}
+
+pub fn write_pwms(hwmon: Option<&Path>, cpu: i32, gpu: i32) -> HubResult<String> {
     let hwmon = hwmon.ok_or_else(|| HubError::new("hp hwmon not found"))?;
     write_sysfs(&hwmon.join("pwm1_enable"), "1")?;
-    let label = write_sysfs(&hwmon.join("pwm1"), &pwm.to_string())?;
+    let label = write_sysfs(&hwmon.join("pwm1"), &cpu.to_string())?;
     if hwmon.join("pwm2").exists() {
-        write_sysfs(&hwmon.join("pwm2"), &pwm.to_string())?;
+        write_sysfs(&hwmon.join("pwm2"), &gpu.to_string())?;
     }
     Ok(label)
 }
@@ -242,6 +251,7 @@ pub struct HardwareCapabilities {
     pub gpu_power: bool,
     pub power_gain: bool,
     pub battery_limit: bool,
+    pub separate_fans: bool,
 }
 
 impl HardwareCapabilities {
@@ -261,6 +271,7 @@ impl HardwareCapabilities {
             "gpu_power": self.gpu_power,
             "power_gain": self.power_gain,
             "battery_limit": self.battery_limit,
+            "separate_fans": self.separate_fans,
         })
     }
 }
@@ -289,6 +300,7 @@ pub fn detect_capabilities(hwmon_class: &Path, leds: &Path, mux_platform: &Path)
         gpu_power: read_gpu_power(mux_platform).is_some(),
         power_gain: read_power_gain(mux_platform).is_some(),
         battery_limit: read_battery_inhibited(mux_platform).is_some(),
+        separate_fans: has_separate_fans(hwmon.as_deref()),
     }
 }
 

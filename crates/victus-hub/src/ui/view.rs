@@ -343,6 +343,7 @@ pub(super) fn apply_remote_state(session: &Session, value: &serde_json::Value) {
     }
     session.built.fans.response.set_selected(u32::from(model.state.fan.curve_response == CURVE_RESPONSE_AGGRESSIVE));
     session.built.fans.min_change.set_value(model.state.fan.min_fan_change_pct);
+    session.built.fans.separate.set_active(model.state.fan.separate_fans);
     session.built.fans.max_return.set_selected(max_return_index(&model.state.fan));
     let save_lighting = session.light_at.get().is_none() && model.state.lighting != old.lighting;
     let lighting = model.state.lighting.clone();

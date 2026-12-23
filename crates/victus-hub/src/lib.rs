@@ -112,6 +112,8 @@ pub struct HostView {
     pub power_gain: bool,
     /// The firmware can stop charging.
     pub battery_limit: bool,
+    /// The GPU has a fan of its own.
+    pub separate_fans: bool,
     pub undervolt: (i32, i32),
 }
 
@@ -136,6 +138,7 @@ impl Default for HostView {
             gpu_power: false,
             power_gain: false,
             battery_limit: false,
+            separate_fans: false,
             undervolt: (0, 0),
         }
     }

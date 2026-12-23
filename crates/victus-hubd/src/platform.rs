@@ -6,6 +6,9 @@ pub trait Platform: Send {
     fn pwm_enable(&mut self, mode: i32) -> HubResult<String>;
     fn pwm_max(&mut self) -> HubResult<String>;
     fn pwm(&mut self, value: i32) -> HubResult<String>;
+    /// Set the CPU's and the GPU's fan apart.
+    fn pwms(&mut self, cpu: i32, gpu: i32) -> HubResult<String> { self.pwm(cpu.max(gpu)) }
+    fn separate_fans(&self) -> bool { false }
     fn keyboard_color(&mut self, zone: Option<i32>, red: u8, green: u8, blue: u8) -> HubResult<String>;
     fn keyboard_brightness(&mut self, level: i32) -> HubResult<String>;
     fn keyboard_user_brightness(&mut self, level: i32) -> HubResult<String>;
@@ -119,6 +122,11 @@ impl Platform for FakePlatform {
     fn pwm_max(&mut self) -> HubResult<String> {
         self.log.push("pwm-max".into());
         Ok("pwm-max".into())
+    }
+    fn separate_fans(&self) -> bool { true }
+    fn pwms(&mut self, cpu: i32, gpu: i32) -> HubResult<String> {
+        self.log.push(format!("pwms {cpu} {gpu}"));
+        Ok("pwms".into())
     }
     fn pwm(&mut self, value: i32) -> HubResult<String> {
         self.log.push(format!("pwm {value}"));

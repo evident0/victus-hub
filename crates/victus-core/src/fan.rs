@@ -63,6 +63,8 @@ pub struct FanConfig {
     pub min_fan_change_pct: f64,
     pub smart_enabled: bool,
     pub curve_response: String,
+    /// The GPU curve drives the GPU's fan alone, and the CPU curve the CPU's.
+    pub separate_fans: bool,
     /// One of `MAX_RETURNS`.
     pub max_return: String,
 }
@@ -189,6 +191,7 @@ pub fn config_from_value(stored: &Value) -> FanConfig {
         min_fan_change_pct,
         smart_enabled,
         curve_response,
+        separate_fans: get("separate_fans").and_then(Value::as_bool).unwrap_or(false),
         max_return,
     }
 }
@@ -208,6 +211,7 @@ pub fn config_to_value(config: &FanConfig) -> Value {
         "fan_curve_response": config.curve_response,
         "manual_preset": config.manual_preset,
         "max_return": config.max_return,
+        "separate_fans": config.separate_fans,
         "min_fan_change_pct": config.min_fan_change_pct,
         "curve_points_by_profile": cpu,
         "gpu_curve_points_by_profile": gpu,
@@ -369,6 +373,8 @@ fn sensor_overheat(previous: bool, temp: Option<f64>) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoopState {
     pub last_written_pct: Option<f64>,
+    /// The GPU fan's, which differs from the CPU fan's with separate fans.
+    pub last_written_gpu_pct: Option<f64>,
     pub was_custom: bool,
     pub force_write: bool,
     pub ema_cpu: Option<f64>,
@@ -386,6 +392,7 @@ impl Default for LoopState {
     fn default() -> Self {
         Self {
             last_written_pct: None,
+            last_written_gpu_pct: None,
             was_custom: false,
             force_write: false,
             ema_cpu: None,
@@ -430,6 +437,7 @@ impl LoopState {
 
     pub fn on_suspend(&mut self) {
         self.last_written_pct = None;
+        self.last_written_gpu_pct = None;
         self.was_custom = false;
         self.force_write = false;
         self.reset_algorithm();
@@ -446,6 +454,7 @@ impl LoopState {
     pub fn on_enter_custom(&mut self, seeded_pct: Option<f64>) {
         self.reset_algorithm();
         self.last_written_pct = seeded_pct;
+        self.last_written_gpu_pct = seeded_pct;
         self.force_write = true;
     }
 }
@@ -540,6 +549,14 @@ pub trait FanIo {
     fn request_auto(&mut self) -> HubResult<()>;
     fn request_manual(&mut self) -> HubResult<()>;
     fn request_pwm(&mut self, pwm: i32) -> HubResult<()>;
+    /// Set the two fans apart. Only called where `separate_fans` is true.
+    fn request_pwms(&mut self, cpu: i32, gpu: i32) -> HubResult<()> {
+        self.request_pwm(cpu.max(gpu))
+    }
+    /// The laptop has a second fan that can be set by itself.
+    fn separate_fans(&self) -> bool {
+        false
+    }
     fn read_pwm_pct(&mut self) -> Option<f64>;
     fn is_suspended(&self) -> bool;
     /// The GPU is known to be powered down (or is deliberately not queried),
@@ -581,6 +598,7 @@ impl MaxTimer {
 #[derive(Debug, Default)]
 pub struct FanController {
     pub state: LoopState,
+    separate: bool,
     logged_init: bool,
 }
 
@@ -607,7 +625,8 @@ impl FanController {
             Err(_) => return,
         };
         // A failed read keeps the last value, which errs towards cooling.
-        if gpu_sample.is_none() && io.gpu_asleep() {
+        let gpu_asleep = gpu_sample.is_none() && io.gpu_asleep();
+        if gpu_asleep {
             self.state.forget_gpu();
         }
         let raw_profile = io.profile().or(None);
@@ -633,6 +652,16 @@ impl FanController {
         let signature = curve_signature(profile_idx, &profile, smart);
         if self.state.curve_signature.as_deref() != Some(signature.as_str()) {
             self.state.reset_curve_hysteresis(signature);
+        }
+        // The built-in curve is made for both fans together.
+        let separate = config.separate_fans && !smart && io.separate_fans();
+        if self.separate != separate {
+            self.separate = separate;
+            self.state.force_write = true;
+        }
+        if separate && gpu_asleep {
+            // Its fan follows the cold end of its own curve, not the CPU.
+            self.state.gpu_demand = profile.gpu_points.first().map(|point| f64::from(point.speed));
         }
         let (min_change, lambda_increase, lambda_decrease) = curve_response_params(&config);
         self.control_tick(&profile, cpu_sample, gpu_sample, now, min_change, lambda_increase, lambda_decrease, io);
@@ -660,17 +689,25 @@ impl FanController {
         ) else {
             return;
         };
-        if let Some(previous) = self.state.last_written_pct {
-            if !self.state.force_write && (target - previous).abs() <= min_fan_change_pct {
-                return;
-            }
-        }
-        let pwm = pct_to_pwm(target);
-        if io.request_pwm(pwm).is_err() {
+        let (cpu, gpu) = if self.separate { self.separate_targets(target) } else { (target, target) };
+        let close = |previous: Option<f64>, target: f64| previous.is_some_and(|previous| (target - previous).abs() <= min_fan_change_pct);
+        if !self.state.force_write && close(self.state.last_written_pct, cpu) && (!self.separate || close(self.state.last_written_gpu_pct, gpu)) {
             return;
         }
-        self.state.last_written_pct = Some(target);
+        let result = if self.separate { io.request_pwms(pct_to_pwm(cpu), pct_to_pwm(gpu)) } else { io.request_pwm(pct_to_pwm(cpu)) };
+        if result.is_err() {
+            return;
+        }
+        self.state.last_written_pct = Some(cpu);
+        self.state.last_written_gpu_pct = Some(gpu);
         self.state.force_write = false;
+    }
+
+    /// Each fan's own target. A chip without any reading gives its fan the other
+    /// one's, and too much heat anywhere raises both.
+    fn separate_targets(&self, highest: f64) -> (f64, f64) {
+        let floor = if self.state.overheat_active { OVERHEAT_MIN_FAN_PCT } else { 0.0 };
+        (self.state.cpu_demand.unwrap_or(highest).max(floor), self.state.gpu_demand.unwrap_or(highest).max(floor))
     }
 }
 

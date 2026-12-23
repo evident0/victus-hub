@@ -887,6 +887,12 @@ impl<P: Platform> FanIo for FanBridge<'_, P> {
     fn request_pwm(&mut self, pwm: i32) -> HubResult<()> {
         self.platform.pwm(pwm).map(|_| ())
     }
+    fn request_pwms(&mut self, cpu: i32, gpu: i32) -> HubResult<()> {
+        self.platform.pwms(cpu, gpu).map(|_| ())
+    }
+    fn separate_fans(&self) -> bool {
+        self.platform.separate_fans()
+    }
     fn read_pwm_pct(&mut self) -> Option<f64> {
         self.platform.pwm_percent()
     }

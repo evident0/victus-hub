@@ -527,3 +527,36 @@ fn full_speed_ends_after_a_time_or_once_cool() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn separate_curves_drive_their_own_fans() {
+    let dir = offline_scratch("separate-fans");
+    let mut runtime = runtime(&dir);
+    runtime.platform.manual = true;
+    let config = FanConfig { custom_enabled: true, separate_fans: true, min_fan_change_pct: 2.0, ..FanConfig::default() };
+    let gpu_idle = config.profiles[1].gpu_points[0].speed;
+    let mut now = 0.0;
+    let mut poll = |runtime: &mut Runtime<FakePlatform>, cpu: Option<f64>, gpu: Option<f64>| {
+        runtime.platform.temps = (cpu, gpu);
+        runtime.platform.log.clear();
+        // Long enough for the smoothing to settle.
+        for _ in 0..200 { now += 1.0; runtime.fan_poll(now); }
+        runtime.platform.log.iter().rfind(|line| line.starts_with("pwm")).cloned().unwrap_or_default()
+    };
+    let speeds = |line: &str| line.strip_prefix("pwms ").map(|rest| rest.split(' ').map(|value| value.parse::<i32>().unwrap()).collect::<Vec<_>>()).unwrap_or_else(|| panic!("{line:?}"));
+    runtime.set_fan_config(config.clone());
+    let hot_cpu = speeds(&poll(&mut runtime, Some(80.0), Some(40.0)));
+    assert!(hot_cpu[0] > 150 && hot_cpu[1] < 60, "{hot_cpu:?}");
+    // Too much heat anywhere raises both.
+    let overheated = speeds(&poll(&mut runtime, Some(95.0), Some(40.0)));
+    assert_eq!(overheated[1], 127);
+    // A sleeping GPU's fan does not follow the CPU.
+    runtime.platform.gpu_asleep = true;
+    let asleep = speeds(&poll(&mut runtime, Some(75.0), None));
+    assert!(asleep[0] > 140);
+    assert_eq!(asleep[1], gpu_idle);
+    // Both together again.
+    runtime.set_fan_config(FanConfig { separate_fans: false, ..config });
+    assert!(poll(&mut runtime, Some(75.0), None).starts_with("pwm "));
+    let _ = std::fs::remove_dir_all(dir);
+}
