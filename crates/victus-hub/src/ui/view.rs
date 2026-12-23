@@ -332,6 +332,7 @@ pub(super) fn apply_remote_state(session: &Session, value: &serde_json::Value) {
     }
     *session.applied_power.borrow_mut() = remote_power;
     session.built.settings.battery.set_active(model.state.battery_power_save);
+    session.built.settings.fan_modes.set_active(model.state.fan.mode_per_profile);
     session.built.settings.nvidia.set_active(model.state.disable_nvidia_queries);
     session.built.settings.hardware.set_active(model.state.hardware_shortcuts);
     if session.light_at.get().is_none() && model.state.lighting != old.lighting {

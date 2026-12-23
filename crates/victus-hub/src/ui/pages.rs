@@ -131,6 +131,7 @@ pub struct Sensors {
 pub struct Settings {
     pub head_status: Label,
     pub battery: Switch,
+    pub fan_modes: Switch,
     pub nvidia: Switch,
     pub hardware: Switch,
     pub shortcut: Label,
@@ -908,6 +909,13 @@ fn settings(product: &str) -> (Box, Settings) {
         &battery,
     ));
     body.append(&widgets::hairline());
+    let fan_modes = widgets::switch();
+    body.append(&settings_row(
+        "Fan mode for each power mode",
+        "Eco, Balanced and Performance each remember their own fan mode and return to it",
+        &fan_modes,
+    ));
+    body.append(&widgets::hairline());
     body.append(&settings_row(
         "Disable NVIDIA GPU queries",
         "Skip NVIDIA sensors and GPU-name detection, including NVML and nvidia-smi, to avoid waking the GPU and save battery. Only applies in Power Save mode.",
@@ -961,6 +969,6 @@ fn settings(product: &str) -> (Box, Settings) {
     version.add_css_class("footer-text");
     actions.append(&version);
     page.append(&actions);
-    let settings = Settings { head_status, battery, nvidia, hardware, shortcut, shortcut_set, shortcut_clear, update, update_status, diagnostics };
+    let settings = Settings { head_status, battery, fan_modes, nvidia, hardware, shortcut, shortcut_set, shortcut_clear, update, update_status, diagnostics };
     (page, settings)
 }

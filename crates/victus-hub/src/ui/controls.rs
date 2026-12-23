@@ -211,6 +211,13 @@ fn wire_fans(session: &Rc<Session>) {
         schedule_fan_if_custom(&session);
     });
     let weak = Rc::downgrade(session);
+    session.built.settings.fan_modes.connect_active_notify(move |switch| {
+        let Some(session) = weak.upgrade() else { return };
+        if session.suppress.get() { return; }
+        session.model.borrow_mut().state.fan.mode_per_profile = switch.is_active();
+        super::actions::schedule(&session, false);
+    });
+    let weak = Rc::downgrade(session);
     session.built.fans.max_return.connect_selected_notify(move |dropdown| {
         let Some(session) = weak.upgrade() else { return };
         if session.suppress.get() { return; }

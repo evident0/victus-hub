@@ -560,3 +560,43 @@ fn separate_curves_drive_their_own_fans() {
     assert!(poll(&mut runtime, Some(75.0), None).starts_with("pwm "));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn each_power_mode_can_remember_its_fan_mode() {
+    let dir = offline_scratch("fan-modes");
+    let mut runtime = runtime(&dir);
+    let choose = |runtime: &mut Runtime<FakePlatform>, mode: FanMode| {
+        for config in fan_mode_steps(&runtime.snapshot().fan, mode) { runtime.set_fan_config(config); }
+    };
+    let mode = |runtime: &Runtime<FakePlatform>| FanMode::from_config(&runtime.snapshot().fan);
+    // Off, the fan mode stays the same everywhere.
+    runtime.complete_profile(1);
+    choose(&mut runtime, FanMode::Smart);
+    runtime.complete_profile(2);
+    assert_eq!(mode(&runtime), FanMode::Smart);
+
+    runtime.set_fan_config(FanConfig { mode_per_profile: true, ..runtime.snapshot().fan });
+    choose(&mut runtime, FanMode::Max);
+    runtime.complete_profile(0);
+    assert_eq!(mode(&runtime), FanMode::Smart);
+    choose(&mut runtime, FanMode::Auto);
+    runtime.complete_profile(2);
+    assert_eq!(mode(&runtime), FanMode::Max);
+    // An outdated panel cannot change what the other modes remember.
+    runtime.set_fan_config(FanConfig { profile_modes: [FanMode::Custom; 3], ..runtime.snapshot().fan });
+    runtime.complete_profile(0);
+    assert_eq!(mode(&runtime), FanMode::Auto);
+    let saved = victus_core::load_state(&dir.join("state.json")).fan;
+    assert_eq!(saved.profile_modes, [FanMode::Auto, FanMode::Smart, FanMode::Max]);
+
+    // Max that ended by itself comes back with its power mode.
+    runtime.complete_profile(2);
+    runtime.set_fan_config(FanConfig { max_return: "15".into(), ..runtime.snapshot().fan });
+    runtime.fan_poll(0.0);
+    runtime.fan_poll(900.0);
+    assert_eq!(mode(&runtime), FanMode::Auto);
+    runtime.complete_profile(1);
+    runtime.complete_profile(2);
+    assert_eq!(mode(&runtime), FanMode::Max);
+    let _ = std::fs::remove_dir_all(dir);
+}

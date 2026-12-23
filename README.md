@@ -37,6 +37,8 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
 - **GPU power** — Base, Boost (NVIDIA Dynamic Boost), Max (Dynamic Boost and
   a raised limit), or Auto to go with the power mode. Shown where the
   firmware has these controls.
+- **Fan mode for each power mode** — Eco, Balanced and Performance can each
+  remember their own fan mode (in Settings).
 - **Separate fans** — in Custom, the CPU and GPU curves can each drive their
   own fan instead of both following the higher one.
 - **Full fan speed with an end** — Max can return to Auto once the laptop has

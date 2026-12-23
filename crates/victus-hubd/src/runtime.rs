@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use victus_core::{
     active_curve_drives_fans, battery_should_hold, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action, key_frames,
     lighting_to_value, normalize_lighting_settings, step_brightness_settings, step_effect_settings, step_increment,
-    FanConfig, fan_mode_steps, FanController, FanMode, MaxTimer, FanEnable, FanIo, HardwareAction, HubError, HubResult, LightingSettings, PowerPolicy, RgbColor,
+    FanConfig, fan_mode_steps, profile_index, FanController, FanMode, MaxTimer, FanEnable, FanIo, HardwareAction, HubError, HubResult, LightingSettings, PowerPolicy, RgbColor,
     ANIM_INTERVAL_MS, STATIC_INTERVAL_MS, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS,
 };
 
@@ -229,11 +229,32 @@ impl<P: Platform> Runtime<P> {
         let over = self.max_timer.over(&self.state.fan, now, || platform.temps(disable_nvidia).unwrap_or_default());
         if over && let Some(config) = fan_mode_steps(&self.state.fan, FanMode::Auto).pop() {
             log::info!("fans return to Auto");
-            self.set_fan_config(config);
+            // The power mode still remembers Max for the next time.
+            self.store_fan_config(config);
         }
     }
 
-    pub fn set_fan_config(&mut self, config: FanConfig) -> String {
+    pub fn set_fan_config(&mut self, mut config: FanConfig) -> String {
+        if config.mode_per_profile {
+            let mode = FanMode::from_config(&config);
+            let old = &self.state.fan;
+            config.profile_modes = if old.mode_per_profile { old.profile_modes } else { [mode; 3] };
+            config.profile_modes[profile_index(self.profile)] = mode;
+        }
+        self.store_fan_config(config)
+    }
+
+    /// Switch to the fan mode the current power mode remembers.
+    fn recall_fan_mode(&mut self) {
+        if !self.state.fan.mode_per_profile { return; }
+        let mode = self.state.fan.profile_modes[profile_index(self.profile)];
+        if mode != FanMode::from_config(&self.state.fan)
+            && let Some(config) = fan_mode_steps(&self.state.fan, mode).pop() {
+            self.store_fan_config(config);
+        }
+    }
+
+    fn store_fan_config(&mut self, config: FanConfig) -> String {
         self.state.fan = config;
         self.sync_gpu_policy();
         self.persist();
@@ -371,8 +392,9 @@ impl<P: Platform> Runtime<P> {
     }
 
     pub fn complete_profile(&mut self, index: i32) {
-        self.profile = Some(clamp_profile(index));
+        let previous = self.profile.replace(clamp_profile(index));
         self.platform.note_profile(index);
+        if previous != self.profile { self.recall_fan_mode(); }
         self.sync_gpu_policy();
         self.publish_state();
     }

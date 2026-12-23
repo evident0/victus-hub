@@ -70,6 +70,7 @@ pub(super) fn sync_controls(session: &Session) {
     program_power_slider(&session.built.power.uv_cache, f64::from(model.host.undervolt.1));
     session.applied_uv.set(None);
     session.built.settings.battery.set_active(model.state.battery_power_save);
+    session.built.settings.fan_modes.set_active(model.state.fan.mode_per_profile);
     session.built.settings.nvidia.set_active(model.state.disable_nvidia_queries);
     session.built.settings.hardware.set_active(model.state.hardware_shortcuts);
     let response = if model.state.fan.curve_response == CURVE_RESPONSE_AGGRESSIVE { 1 } else { 0 };

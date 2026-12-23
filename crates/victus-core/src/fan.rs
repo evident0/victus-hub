@@ -65,6 +65,9 @@ pub struct FanConfig {
     pub curve_response: String,
     /// The GPU curve drives the GPU's fan alone, and the CPU curve the CPU's.
     pub separate_fans: bool,
+    /// Each power mode remembers its fan mode. The daemon keeps `profile_modes`.
+    pub mode_per_profile: bool,
+    pub profile_modes: [FanMode; 3],
     /// One of `MAX_RETURNS`.
     pub max_return: String,
 }
@@ -193,6 +196,12 @@ pub fn config_from_value(stored: &Value) -> FanConfig {
         curve_response,
         separate_fans: get("separate_fans").and_then(Value::as_bool).unwrap_or(false),
         max_return,
+        mode_per_profile: get("fan_mode_per_profile").and_then(Value::as_bool).unwrap_or(false),
+        profile_modes: PROFILE_KEYS.map(|key| get("fan_modes_by_profile")
+            .and_then(|modes| modes.get(key))
+            .and_then(Value::as_str)
+            .and_then(FanMode::from_label)
+            .unwrap_or(FanMode::Auto)),
     }
 }
 
@@ -204,6 +213,7 @@ pub fn config_to_value(config: &FanConfig) -> Value {
         cpu.insert(key.to_owned(), points_value(&profile.cpu_points));
         gpu.insert(key.to_owned(), points_value(&profile.gpu_points));
     }
+    let modes: Map<String, Value> = PROFILE_KEYS.iter().zip(config.profile_modes).map(|(key, mode)| ((*key).to_owned(), mode.label().into())).collect();
     serde_json::json!({
         "custom_tuned_profile": "balanced",
         "custom_curve_enabled": config.custom_enabled,
@@ -212,6 +222,8 @@ pub fn config_to_value(config: &FanConfig) -> Value {
         "manual_preset": config.manual_preset,
         "max_return": config.max_return,
         "separate_fans": config.separate_fans,
+        "fan_mode_per_profile": config.mode_per_profile,
+        "fan_modes_by_profile": modes,
         "min_fan_change_pct": config.min_fan_change_pct,
         "curve_points_by_profile": cpu,
         "gpu_curve_points_by_profile": gpu,
@@ -271,6 +283,10 @@ impl FanMode {
             Self::Smart => "Smart",
             Self::Custom => "Custom",
         }
+    }
+
+    fn from_label(label: &str) -> Option<Self> {
+        [Self::Auto, Self::Max, Self::Smart, Self::Custom].into_iter().find(|mode| mode.label() == label)
     }
 
     pub fn from_config(config: &FanConfig) -> Self {
