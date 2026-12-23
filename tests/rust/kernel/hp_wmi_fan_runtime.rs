@@ -233,6 +233,7 @@ static int rpm[2] = {2400, 2600}, writes, fan_status, max_status, trigger_status
 static int queued, last_delay, cancelled, profile_calls, profile_status, profile_kind = 1;
 static int generic_profile = 9, generic_reads;
 static int trigger_calls, max_calls;
+static void hp_wmi_reapply_power_gain(void) {}
 static bool firmware_user_defined, firmware_manual;
 static u8 last_fans[2];
 static int reader(int fan) { return rpm[fan]; }

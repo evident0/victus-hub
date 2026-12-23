@@ -43,6 +43,8 @@ pub trait Platform: Send {
     fn gpu_mux(&mut self, mode: i32) -> HubResult<String>;
     /// Set the GPU power level, an index into `GPU_POWER_LEVELS`.
     fn gpu_power(&mut self, _level: i32) -> HubResult<String> { Err(HubError::new("GPU power control is unavailable")) }
+    /// Add watts to the budget the CPU and the GPU share.
+    fn power_gain(&mut self, _watts: i32) -> HubResult<String> { Err(HubError::new("power gain is unavailable")) }
     fn capabilities(&self) -> Value;
     fn idle_elapsed(&self) -> f64;
     fn release_gpu(&mut self) {}
@@ -213,6 +215,10 @@ impl Platform for FakePlatform {
     fn gpu_power(&mut self, level: i32) -> HubResult<String> {
         self.log.push(format!("gpu-power {level}"));
         Ok(format!("gpu-power {level}"))
+    }
+    fn power_gain(&mut self, watts: i32) -> HubResult<String> {
+        self.log.push(format!("power-gain {watts}"));
+        Ok(format!("power-gain {watts}"))
     }
     fn capabilities(&self) -> Value {
         json!({

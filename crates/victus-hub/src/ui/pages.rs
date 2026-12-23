@@ -55,6 +55,8 @@ pub struct Power {
     pub freq_apply: Button,
     pub gpu_wrap: Box,
     pub gpu_buttons: Vec<Button>,
+    pub gain_wrap: Box,
+    pub gain_buttons: Vec<Button>,
     pub uv_wrap: Box,
     pub uv_core: Slider,
     pub uv_cache: Slider,
@@ -170,6 +172,9 @@ const BASE_SENSORS: &[SensorMeta] = &[
     SensorMeta { key: "profile", group: "System", name: "System Profile", unit: "", graphable: false, min: 0.0, max: 2.0 },
     SensorMeta { key: "ram-usage", group: "Memory", name: "RAM Usage", unit: "GB", graphable: true, min: 0.0, max: 64.0 },
 ];
+
+/// The offered power gains, in watts.
+pub const POWER_GAINS: [i32; 4] = [0, 5, 10, 15];
 
 pub fn fan_pairs(modes: &[String]) -> Vec<(&'static str, &'static str, &'static str)> {
     const ALL: &[(&str, &str, &str)] = &[
@@ -530,6 +535,22 @@ fn power(host: &crate::HostView) -> (Box, Power) {
     gpu_wrap.append(&gpu_row);
     gpu_wrap.set_visible(host.gpu_power);
     page.append(&gpu_wrap);
+    let (gain_row, gain_buttons) = widgets::compact_segment(&POWER_GAINS.map(|watts| if watts == 0 { "Off".to_owned() } else { format!("+{watts} W") }));
+    let gain_title = Label::new(Some("Power gain"));
+    gain_title.add_css_class("row-title");
+    gain_title.set_halign(Align::Start);
+    let gain_note = Label::new(Some("Raises the power the CPU and GPU share, which Dynamic Boost gives to the GPU. The laptop runs warmer."));
+    gain_note.add_css_class("sub");
+    gain_note.set_wrap(true);
+    gain_note.set_xalign(0.0);
+    let gain_wrap = Box::new(Orientation::Vertical, 8);
+    gain_wrap.set_margin_top(16);
+    gain_wrap.append(&widgets::hairline());
+    gain_wrap.append(&gain_title);
+    gain_wrap.append(&gain_row);
+    gain_wrap.append(&gain_note);
+    gain_wrap.set_visible(host.power_gain);
+    page.append(&gain_wrap);
     let uv_core = slider("Core offset", -250.0, 0.0, 1.0);
     let uv_cache = slider("Cache offset", -250.0, 0.0, 1.0);
     let uv_apply = accent("Apply undervolt");
@@ -552,7 +573,7 @@ fn power(host: &crate::HostView) -> (Box, Power) {
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
     page.append(&spacer);
-    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, gpu_wrap, gpu_buttons, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
+    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, gpu_wrap, gpu_buttons, gain_wrap, gain_buttons, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
     (page, power)
 }
 

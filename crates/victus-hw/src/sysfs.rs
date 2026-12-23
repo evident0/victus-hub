@@ -192,6 +192,15 @@ pub fn read_gpu_power(platform: &Path) -> Option<i32> {
     GPU_POWER_LEVELS.iter().position(|level| *level == name).map(|index| index as i32)
 }
 
+/// Watts added to the budget the CPU and GPU share, or `None` where there is none.
+pub fn read_power_gain(platform: &Path) -> Option<i32> {
+    read_int(&platform.join("power_gain")).map(|watts| watts as i32)
+}
+
+pub fn write_power_gain(platform: &Path, watts: i32) -> HubResult<String> {
+    write_sysfs(&platform.join("power_gain"), &watts.to_string())
+}
+
 pub fn write_gpu_power(platform: &Path, level: i32) -> HubResult<String> {
     let name = usize::try_from(level).ok().and_then(|level| GPU_POWER_LEVELS.get(level))
         .ok_or_else(|| HubError::new("GPU power level out of range"))?;
@@ -206,6 +215,7 @@ pub struct HardwareCapabilities {
     pub keyboard_white: bool,
     pub gpu_mux: Option<GpuMuxState>,
     pub gpu_power: bool,
+    pub power_gain: bool,
 }
 
 impl HardwareCapabilities {
@@ -223,6 +233,7 @@ impl HardwareCapabilities {
                 "current_index": mux.current_index,
             })),
             "gpu_power": self.gpu_power,
+            "power_gain": self.power_gain,
         })
     }
 }
@@ -249,6 +260,7 @@ pub fn detect_capabilities(hwmon_class: &Path, leds: &Path, mux_platform: &Path)
         keyboard_white: white,
         gpu_mux: read_gpu_mux(mux_platform),
         gpu_power: read_gpu_power(mux_platform).is_some(),
+        power_gain: read_power_gain(mux_platform).is_some(),
     }
 }
 

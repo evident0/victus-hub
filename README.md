@@ -37,6 +37,8 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
 - **GPU power** — Base, Boost (NVIDIA Dynamic Boost), Max (Dynamic Boost and
   a raised limit), or Auto to go with the power mode. Shown where the
   firmware has these controls.
+- **Power gain** — up to 15 W more for the CPU and GPU together, as in OMEN
+  Gaming Hub. Shown where the firmware reports such a budget.
 - **Intel undervolt** — core and cache voltage offsets below the frequency
   controls, from -250 to 0 mV. Requires the `msr` kernel module
   (`sudo modprobe msr`) and unlocked firmware voltage control. Apply errors

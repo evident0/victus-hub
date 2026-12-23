@@ -154,3 +154,76 @@ fn profiles_work_while_the_gpu_is_switched_off() {
         PROFILE_TEST,
     ].join("\n"));
 }
+
+const GAIN_MOCKS: &str = r#"
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+typedef uint8_t u8;
+#define ARRAY_SIZE(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#define DMI_BOARD_NAME 0
+#define U8_MAX UINT8_MAX
+#define HP_POWER_LIMIT_NO_CHANGE 0xff
+#define HPWMI_GET_SYSTEM_DESIGN_DATA 0x28
+#define HPWMI_SET_POWER_LIMITS_QUERY 0x29
+#define HPWMI_GM 0
+#define pr_warn_once(...) ((void)0)
+static const char *board = "8BD4";
+static u8 base = 45, sent[4], power_gain_choice;
+static int calls, refusal;
+static bool known = true;
+static const char *dmi_get_system_info(int field) { (void)field; return board; }
+static int match_string(const char * const *list, int count, const char *name)
+{ for (int i = 0; i < count; i++) if (!strcmp(list[i], name)) return i; return -22; }
+static bool is_victus_s_thermal_profile(void) { return known; }
+static bool is_omen_thermal_profile(void) { return false; }
+static bool is_victus_thermal_profile(void) { return false; }
+static int hp_wmi_perform_query(int query, int command, void *data, int in, int out)
+{
+    (void)command; assert(in == 4);
+    if (query == HPWMI_GET_SYSTEM_DESIGN_DATA) { assert(out == 128); ((u8 *)data)[8] = base; return 0; }
+    assert(query == HPWMI_SET_POWER_LIMITS_QUERY && !out);
+    calls++; memcpy(sent, data, 4); return refusal;
+}
+"#;
+
+const GAIN_TEST: &str = r#"
+int main(void)
+{
+    static const u8 plus_ten[4] = {0xff, 0xff, 0xff, 55}, none[4] = {0xff, 0xff, 0xff, 45};
+    hp_wmi_reapply_power_gain();
+    assert(!calls);
+    assert(hp_wmi_write_power_gain(10) == 0 && !memcmp(sent, plus_ten, 4));
+    power_gain_choice = 10;
+    hp_wmi_reapply_power_gain();
+    assert(calls == 2 && !memcmp(sent, plus_ten, 4));
+    assert(hp_wmi_write_power_gain(0) == 0 && !memcmp(sent, none, 4));
+    refusal = 3;
+    assert(hp_wmi_write_power_gain(5) == -EOPNOTSUPP);
+    calls = 0; refusal = 0;
+    /* No budget, a nonsensical one, a board known not to use it, an unknown one. */
+    base = 0; assert(hp_wmi_write_power_gain(5) == -EOPNOTSUPP);
+    base = 250; assert(hp_wmi_write_power_gain(5) == -EOPNOTSUPP);
+    base = 45; board = "8D26"; assert(hp_wmi_write_power_gain(5) == -EOPNOTSUPP);
+    board = "8BD4"; known = false; assert(hp_wmi_write_power_gain(5) == -EOPNOTSUPP);
+    assert(!calls);
+    return 0;
+}
+"#;
+
+#[test]
+fn power_gain_raises_only_the_shared_budget() {
+    let source = driver_source();
+    run_c(&[
+        GAIN_MOCKS,
+        piece(&source, "struct victus_power_limits {", "};"),
+        "#define HP_POWER_GAIN_MAX 15",
+        piece(&source, "static const char * const no_power_gain_boards[]", "};"),
+        &extract_function(&source, "hp_wmi_shared_power_budget"),
+        &extract_function(&source, "hp_wmi_write_power_gain"),
+        &extract_function(&source, "hp_wmi_reapply_power_gain"),
+        GAIN_TEST,
+    ].join("\n"));
+}

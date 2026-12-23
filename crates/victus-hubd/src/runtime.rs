@@ -279,6 +279,13 @@ impl<P: Platform> Runtime<P> {
         Ok(message)
     }
 
+    pub fn set_power_gain(&mut self, watts: i32) -> HubResult<String> {
+        let message = self.platform.power_gain(watts)?;
+        self.state.power_gain = watts;
+        self.persist();
+        Ok(message)
+    }
+
     /// Send the firmware the user's power choices again. It may drop them when
     /// the laptop wakes or the charger is connected or removed. Nothing is sent
     /// for choices left alone.
@@ -286,6 +293,10 @@ impl<P: Platform> Runtime<P> {
         if self.state.gpu_power != 0
             && let Err(error) = self.platform.gpu_power(self.state.gpu_power) {
             log::error!("gpu power restore failed: {error}");
+        }
+        if self.state.power_gain != 0
+            && let Err(error) = self.platform.power_gain(self.state.power_gain) {
+            log::error!("power gain restore failed: {error}");
         }
     }
 

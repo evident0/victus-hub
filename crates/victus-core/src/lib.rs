@@ -51,7 +51,7 @@ pub use lighting::{
 pub use loglevel::{debug_level_from_value, journal_line_visible, message_debug_level, terminal_line_visible};
 pub use power::{
     clamp_power_limit, clamp_reapply_seconds, clamp_tctl_temp, ryzenadj_args, validate_frequency,
-    validate_intel_power, validate_ryzenadj, validate_undervolt, GPU_POWER_LEVELS, undervolt_needs_trial, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS, PowerPolicy, DEFAULT_POWER_LIMIT_MW,
+    validate_intel_power, validate_ryzenadj, validate_undervolt, GPU_POWER_LEVELS, POWER_GAIN_MAX_W, undervolt_needs_trial, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS, PowerPolicy, DEFAULT_POWER_LIMIT_MW,
     DEFAULT_REAPPLY_SECONDS, DEFAULT_TCTL_TEMP_C, POWER_MAX_MW, POWER_MIN_MW, REAPPLY_MAX_S, REAPPLY_MIN_S,
     TCTL_TEMP_MAX_C, TCTL_TEMP_MIN_C,
 };

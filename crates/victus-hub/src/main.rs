@@ -89,6 +89,7 @@ fn fill_host(model: &mut victus_hub::Model, offline: bool) {
     host.keyboard_white = caps.keyboard_white;
     host.gpu_name = victus_hub::ui::gpu_name();
     host.gpu_power = caps.gpu_power;
+    host.power_gain = caps.power_gain;
     if let Some(mux) = caps.gpu_mux {
         host.mux_index = mux.current_index;
         host.mux = mux

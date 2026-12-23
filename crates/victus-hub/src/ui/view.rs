@@ -227,6 +227,7 @@ pub(super) fn refresh_view(session: &Session) {
     session.built.fans.info.set_text(fan_description(mode));
     session.built.power.head_status.set_text(&power_head(&model.snapshot));
     widgets::mark(&session.built.power.gpu_buttons, usize::try_from(model.state.gpu_power).ok());
+    widgets::mark(&session.built.power.gain_buttons, super::pages::POWER_GAINS.iter().position(|watts| *watts == model.state.power_gain));
     let mux_index = model.host.mux.iter().position(|choice| choice.index == model.host.mux_index);
     drop(model);
     widgets::mark(&session.built.home.profile_buttons, usize::try_from(profile.clamp(0, 2)).ok());

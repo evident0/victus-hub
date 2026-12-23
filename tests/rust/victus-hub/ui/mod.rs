@@ -286,6 +286,7 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         model.host.mux = vec![crate::MuxChoice { label: "Hybrid".into(), index: 0 }, crate::MuxChoice { label: "Discrete".into(), index: 1 }];
         model.host.mux_index = 0;
         model.host.gpu_power = !intel;
+        model.host.power_gain = !intel;
         model.state.gpu_power = 2;
         model.state.lighting.enabled = true;
         model.state.power.enabled = true;
@@ -301,6 +302,10 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         assert!(session.built.power.gpu_buttons[2].has_css_class("on"));
         session.built.power.gpu_buttons[3].emit_clicked();
         assert_eq!(model.borrow().state.gpu_power, 3);
+        assert_eq!(session.built.power.gain_wrap.is_visible(), !intel);
+        assert!(session.built.power.gain_buttons[0].has_css_class("on"));
+        session.built.power.gain_buttons[2].emit_clicked();
+        assert_eq!(model.borrow().state.power_gain, 10);
         assert_eq!(session.built.keyboard.zone_row.is_visible(), zones > 1);
         assert_eq!(session.built.home.gpu_name.text(), "RTX 4060");
         assert_eq!(session.built.home.footer_left.text(), "HP Victus");
@@ -309,6 +314,10 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         for index in [0, 1, 3, 5] {
             show_page(&session, index);
             snapshot_ui(&session, &format!("{name}-{}", PAGE_NAMES[index]));
+            if let Some(scroll) = session.built.stack.visible_child().and_downcast::<gtk4::ScrolledWindow>().filter(|_| index == 1) {
+                scroll.vadjustment().set_value(f64::MAX);
+                snapshot_ui(&session, &format!("{name}-power-end"));
+            }
             assert_eq!(session.window.width(), page_width(index));
         }
         session.built.keyboard.idle_enabled.set_active(true);

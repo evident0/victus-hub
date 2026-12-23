@@ -842,7 +842,12 @@ enum hp_gpu_power {
 
 /* What user space chose. Changed under active_platform_profile_lock. */
 static enum hp_gpu_power gpu_power_choice = HP_GPU_POWER_AUTO;
+static u8 power_gain_choice;
 
+static bool is_victus_s_thermal_profile(void);
+static bool is_victus_thermal_profile(void);
+static bool is_omen_thermal_profile(void);
+static void hp_wmi_reapply_power_gain(void);
 static bool hp_wmi_has_gpu_power(void);
 static int hp_wmi_write_gpu_power(enum platform_profile_option profile);
 static int victus_s_gpu_thermal_profile_get(bool *ctgp_enable,
@@ -1284,8 +1289,6 @@ static int hp_wmi_fan_level_max_set(struct hp_wmi_hwmon_priv *priv)
 static int platform_profile_omen_set_ec(enum platform_profile_option profile);
 static int platform_profile_victus_set_ec(enum platform_profile_option profile);
 static int platform_profile_victus_s_set_ec(enum platform_profile_option profile);
-static bool is_victus_thermal_profile(void);
-static bool is_victus_s_thermal_profile(void);
 static int thermal_profile_get(void);
 static int thermal_profile_set(int thermal_profile);
 
@@ -1326,6 +1329,7 @@ static int hp_wmi_restore_auto_fans(struct hp_wmi_hwmon_priv *priv)
 	}
 	if (ret)
 		return ret < 0 ? ret : -EINVAL;
+	hp_wmi_reapply_power_gain();
 	priv->auto_restore_pending = false;
 	return 0;
 }
@@ -1772,6 +1776,113 @@ static ssize_t gpu_power_store(struct device *dev,
 	return count;
 }
 
+/*
+ * power_gain: watts to add to the budget the CPU and the GPU share, which NVIDIA
+ * Dynamic Boost draws from. OMEN Gaming Hub calls it Smart Performance Gain and
+ * offers 15 W. Reading fails where the firmware reports no such budget.
+ */
+#define HP_POWER_GAIN_MAX	15
+
+/*
+ * Boards that report a budget although OMEN Gaming Hub does not use it: its own
+ * logs say so for 8BCD, and on 8D26 it has no effect in the modes offered here
+ * (Ohman #21, #137).
+ */
+static const char * const no_power_gain_boards[] = {
+	"8BCD", "8D26",
+};
+
+/* The budget without any gain in W, or a negative error */
+static int hp_wmi_shared_power_budget(void)
+{
+	const char *board = dmi_get_system_info(DMI_BOARD_NAME);
+	u8 data[128] = { 0 };
+	int ret;
+
+	if (!board || match_string(no_power_gain_boards,
+				   ARRAY_SIZE(no_power_gain_boards), board) >= 0)
+		return -EOPNOTSUPP;
+	/* Only boards whose thermal profiles are known to this driver. */
+	if (!is_victus_s_thermal_profile() && !is_omen_thermal_profile() &&
+	    !is_victus_thermal_profile())
+		return -EOPNOTSUPP;
+
+	ret = hp_wmi_perform_query(HPWMI_GET_SYSTEM_DESIGN_DATA, HPWMI_GM,
+				   data, 4, sizeof(data));
+	if (ret)
+		return ret < 0 ? ret : -EOPNOTSUPP;
+	/* 0xff would mean "leave unchanged". */
+	if (!data[8] || data[8] >= U8_MAX - HP_POWER_GAIN_MAX)
+		return -EOPNOTSUPP;
+
+	return data[8];
+}
+
+static int hp_wmi_write_power_gain(u8 gain)
+{
+	struct victus_power_limits limits = {
+		.pl1 = HP_POWER_LIMIT_NO_CHANGE,
+		.pl2 = HP_POWER_LIMIT_NO_CHANGE,
+		.pl4 = HP_POWER_LIMIT_NO_CHANGE,
+	};
+	int base, ret;
+
+	base = hp_wmi_shared_power_budget();
+	if (base < 0)
+		return base;
+
+	limits.cpu_gpu_concurrent_limit = base + gain;
+	ret = hp_wmi_perform_query(HPWMI_SET_POWER_LIMITS_QUERY, HPWMI_GM,
+				   &limits, sizeof(limits), 0);
+
+	return ret > 0 ? -EOPNOTSUPP : ret;
+}
+
+/* A new profile brings its own budget. Untouched machines get no extra call. */
+static void hp_wmi_reapply_power_gain(void)
+{
+	int err;
+
+	if (!power_gain_choice)
+		return;
+	err = hp_wmi_write_power_gain(power_gain_choice);
+	if (err)
+		pr_warn_once("power gain not set: %d\n", err);
+}
+
+static ssize_t power_gain_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	int base = hp_wmi_shared_power_budget();
+
+	if (base < 0)
+		return base;
+
+	return sysfs_emit(buf, "%u\n", power_gain_choice);
+}
+
+static ssize_t power_gain_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	u8 gain;
+	int err;
+
+	err = kstrtou8(buf, 0, &gain);
+	if (err)
+		return err;
+	if (gain > HP_POWER_GAIN_MAX)
+		return -EINVAL;
+
+	guard(mutex)(&active_platform_profile_lock);
+	err = hp_wmi_write_power_gain(gain);
+	if (err)
+		return err;
+	power_gain_choice = gain;
+
+	return count;
+}
+
 static DEVICE_ATTR_RO(display);
 static DEVICE_ATTR_RO(hddtemp);
 static DEVICE_ATTR_RW(als);
@@ -1781,6 +1892,7 @@ static DEVICE_ATTR_RW(postcode);
 static DEVICE_ATTR_RW(gpu_mux_mode);
 static DEVICE_ATTR_RO(gpu_mux_supported_names);
 static DEVICE_ATTR_RW(gpu_power);
+static DEVICE_ATTR_RW(power_gain);
 
 static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_display.attr,
@@ -1792,6 +1904,7 @@ static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_gpu_mux_mode.attr,
 	&dev_attr_gpu_mux_supported_names.attr,
 	&dev_attr_gpu_power.attr,
+	&dev_attr_power_gain.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(hp_wmi);
@@ -2314,6 +2427,7 @@ static int platform_profile_omen_set(struct device *dev,
 		return err;
 
 	active_platform_profile = profile;
+	hp_wmi_reapply_power_gain();
 
 	return 0;
 }
@@ -2777,6 +2891,7 @@ static int platform_profile_victus_s_set(struct device *dev,
 		return err;
 
 	active_platform_profile = profile;
+	hp_wmi_reapply_power_gain();
 
 	return 0;
 }
@@ -2793,6 +2908,7 @@ static int platform_profile_victus_set(struct device *dev,
 		return err;
 
 	active_platform_profile = profile;
+	hp_wmi_reapply_power_gain();
 
 	return 0;
 }

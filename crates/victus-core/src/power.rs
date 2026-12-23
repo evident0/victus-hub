@@ -112,6 +112,9 @@ pub fn validate_undervolt(core_mv: i32, cache_mv: i32) -> Result<(), super::HubE
 /// plain limit, with Dynamic Boost, or with a raised limit as well.
 pub const GPU_POWER_LEVELS: [&str; 4] = ["auto", "base", "boost", "max"];
 
+/// Most watts that can be added to the budget the CPU and the GPU share.
+pub const POWER_GAIN_MAX_W: i32 = 15;
+
 /// Offsets beyond this are first tried for a while, in millivolts.
 pub const UNDERVOLT_TRIAL_BELOW_MV: i32 = -50;
 pub const UNDERVOLT_TRIAL_SECONDS: u64 = 60;
