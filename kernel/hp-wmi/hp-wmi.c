@@ -263,6 +263,15 @@ static const char * const omen_thermal_profile_boards[] = {
 	"8E41",
 };
 
+/*
+ * DMI board names from the list above that also take the GPU power commands.
+ * 8C58 stays at its 35 W base limit in Performance without them, and reached
+ * 50 W with them (omen-space #486).
+ */
+static const char * const omen_gpu_power_boards[] = {
+	"8C58",
+};
+
 /* DMI Board names of Omen laptops that are specifically set to be thermal
  * profile version 0 by the Omen Command Center app, regardless of what
  * the get system design information WMI call returns
@@ -2143,6 +2152,17 @@ static bool has_omen_thermal_profile_ec_timer(void)
 			    board_name) >= 0;
 }
 
+static bool is_omen_gpu_power_board(void)
+{
+	const char *board_name = dmi_get_system_info(DMI_BOARD_NAME);
+
+	return board_name && match_string(omen_gpu_power_boards,
+					  ARRAY_SIZE(omen_gpu_power_boards),
+					  board_name) >= 0;
+}
+
+static void hp_wmi_set_gpu_power(enum platform_profile_option profile);
+
 inline int omen_thermal_profile_ec_flags_set(enum hp_thermal_profile_omen_flags flags)
 {
 	return ec_write(HP_OMEN_EC_THERMAL_PROFILE_FLAGS_OFFSET, flags);
@@ -2203,6 +2223,9 @@ static int platform_profile_omen_set_ec(enum platform_profile_option profile)
 		if (err < 0)
 			return err;
 	}
+
+	if (is_omen_gpu_power_board())
+		hp_wmi_set_gpu_power(profile);
 
 	return 0;
 }
@@ -2456,6 +2479,23 @@ static int victus_s_gpu_thermal_profile_set(bool ctgp_enable,
 	return ret;
 }
 
+/*
+ * Give the GPU the power that goes with a profile. The profile itself is set at
+ * this point. These commands fail while the GPU is switched off (8D2F in
+ * integrated mode), which must not undo that.
+ */
+static void hp_wmi_set_gpu_power(enum platform_profile_option profile)
+{
+	bool ctgp = profile == PLATFORM_PROFILE_PERFORMANCE;
+	bool ppab = ctgp || profile == PLATFORM_PROFILE_BALANCED;
+	int err;
+
+	/* Test shows dstate 1 = 100%, 2 = 50%, 3 = 25%, 4 = 12.5% */
+	err = victus_s_gpu_thermal_profile_set(ctgp, ppab, 1);
+	if (err < 0)
+		pr_warn_once("GPU power not set for profile %d: %d\n", profile, err);
+}
+
 /* Note: HP_POWER_LIMIT_DEFAULT can be used to restore default PL1 and PL2 */
 static int victus_s_set_cpu_pl1_pl2(u8 pl1, u8 pl2)
 {
@@ -2592,8 +2632,6 @@ static int platform_profile_victus_s_get_ec(enum platform_profile_option *profil
 static int platform_profile_victus_s_set_ec(enum platform_profile_option profile)
 {
 	const struct thermal_profile_params *params;
-	bool gpu_ctgp_enable, gpu_ppab_enable;
-	u8 gpu_dstate; /* Test shows 1 = 100%, 2 = 50%, 3 = 25%, 4 = 12.5% */
 	int err, tp;
 
 	params = hp_wmi_thermal_profile();
@@ -2603,21 +2641,12 @@ static int platform_profile_victus_s_set_ec(enum platform_profile_option profile
 	switch (profile) {
 	case PLATFORM_PROFILE_PERFORMANCE:
 		tp = params->performance;
-		gpu_ctgp_enable = true;
-		gpu_ppab_enable = true;
-		gpu_dstate = 1;
 		break;
 	case PLATFORM_PROFILE_BALANCED:
 		tp = params->balanced;
-		gpu_ctgp_enable = false;
-		gpu_ppab_enable = true;
-		gpu_dstate = 1;
 		break;
 	case PLATFORM_PROFILE_LOW_POWER:
 		tp = params->low_power;
-		gpu_ctgp_enable = false;
-		gpu_ppab_enable = false;
-		gpu_dstate = 1;
 		break;
 	default:
 		return -EOPNOTSUPP;
@@ -2631,18 +2660,8 @@ static int platform_profile_victus_s_set_ec(enum platform_profile_option profile
 		return err;
 	}
 
-	if (active_board_params->firmware_gpu_power)
-		return 0;
-
-	/*
-	 * The profile is set at this point. The GPU commands fail while the GPU
-	 * is switched off (8D2F in integrated mode), which must not undo that.
-	 */
-	err = victus_s_gpu_thermal_profile_set(gpu_ctgp_enable,
-					       gpu_ppab_enable,
-					       gpu_dstate);
-	if (err < 0)
-		pr_warn_once("GPU power not set for profile %d: %d\n", profile, err);
+	if (!active_board_params->firmware_gpu_power)
+		hp_wmi_set_gpu_power(profile);
 
 	return 0;
 }

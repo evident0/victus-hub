@@ -27,6 +27,7 @@ fn every_board_is_listed_once_with_its_verified_thermal_layout() {
     let boards: BTreeMap<_, _> = entries.iter().cloned().collect();
     assert_eq!(boards.len(), entries.len(), "duplicate feature board");
     let omen = string_table(&source, "omen_thermal_profile_boards");
+    assert!(string_table(&source, "omen_gpu_power_boards").iter().all(|board| omen.contains(board)));
     let victus = string_table(&source, "victus_thermal_profile_boards");
     assert!(victus.iter().all(|board| !omen.contains(board) && !boards.contains_key(board)));
     for (board, params) in [

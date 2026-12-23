@@ -135,6 +135,7 @@ fn profiles_work_while_the_gpu_is_switched_off() {
     run_c(&[
         PROFILE_MOCKS,
         &extract_function(&source, "platform_profile_victus_s_get_ec"),
+        &extract_function(&source, "hp_wmi_set_gpu_power"),
         &extract_function(&source, "platform_profile_victus_s_set_ec"),
         PROFILE_TEST,
     ].join("\n"));
