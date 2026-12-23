@@ -177,6 +177,10 @@ fn write_diagnostics(state: &serde_json::Value, logs: &[String]) -> Result<PathB
         victus_core::Capability { name: "Fan control".into(), available: caps.fan_modes.len() > 1, details: caps.fan_modes.join(", ") },
         victus_core::Capability { name: "Keyboard RGB".into(), available: caps.keyboard_lighting, details: if caps.keyboard_white { "white backlight".into() } else { format!("{} zones", victus_hw::keyboard_zone_count(Path::new("/sys/devices/platform/hp-kbd-rgb"), None)) } },
         victus_core::Capability { name: "GPU MUX".into(), available: caps.gpu_mux.is_some(), details: caps.gpu_mux.map(|mux| format!("current {}; {}", mux.current_index, mux.modes.iter().map(|mode| mode.name.clone()).collect::<Vec<_>>().join(", "))).unwrap_or_default() },
+        victus_core::Capability { name: "Separate fans".into(), available: caps.separate_fans, details: String::new() },
+        victus_core::Capability { name: "GPU power".into(), available: caps.gpu_power, details: String::new() },
+        victus_core::Capability { name: "Power gain".into(), available: caps.power_gain, details: String::new() },
+        victus_core::Capability { name: "Battery limit".into(), available: caps.battery_limit, details: String::new() },
         victus_core::Capability { name: "CPU frequency".into(), available: victus_hw::read_policies(Path::new("/sys/devices/system/cpu/cpufreq")).is_ok(), details: "/sys/devices/system/cpu/cpufreq".into() },
         victus_core::Capability { name: "Daemon socket".into(), available: Path::new(victus_core::DEFAULT_SOCKET).exists(), details: victus_core::DEFAULT_SOCKET.into() },
     ];
