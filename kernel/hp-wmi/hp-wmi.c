@@ -875,6 +875,8 @@ struct hp_wmi_hwmon_priv {
 	struct mutex lock;	/* protects mode, pwm */
 	const struct hp_wmi_fan_profile_params *fan_profile;
 	bool fan_control_available;
+	/* The firmware counts no fans and no speed can be read */
+	bool no_fans;
 	bool auto_restore_pending;
 	/* Max mode: the 0x27 flag is being watched, and is known to do nothing */
 	bool max_watch;
@@ -3223,11 +3225,12 @@ static umode_t hp_wmi_hwmon_is_visible(const void *data,
 
 	switch (type) {
 	case hwmon_pwm:
-		if (attr == hwmon_pwm_input && !priv->fan_control_available)
+		if (priv->no_fans ||
+		    (attr == hwmon_pwm_input && !priv->fan_control_available))
 			return 0;
 		return 0644;
 	case hwmon_fan:
-		if (hp_wmi_unsafe_fan_board())
+		if (priv->no_fans || hp_wmi_unsafe_fan_board())
 			return 0;
 		rpm = priv->fan_profile ? priv->fan_profile->get_fan_speed(channel) : -EOPNOTSUPP;
 		if (rpm >= 0)
@@ -3477,6 +3480,7 @@ static int hp_wmi_setup_fan_settings(struct hp_wmi_hwmon_priv *priv)
 	priv->mode = PWM_MODE_AUTO;
 	priv->fan_profile = NULL;
 	priv->fan_control_available = false;
+	priv->no_fans = false;
 
 	/* Unlisted hardware has no verified manual control; allow RPM monitoring. */
 	if (!hp_wmi_fan_table_supported()) {
@@ -3490,8 +3494,16 @@ static int hp_wmi_setup_fan_settings(struct hp_wmi_hwmon_priv *priv)
 		goto fallback;
 
 	fan_table = (struct victus_s_fan_table *)fan_data;
-	if (fan_table->header.num_fans == 0)
+	if (fan_table->header.num_fans == 0) {
+		/*
+		 * Trust the count only if neither reader finds a fan either, and
+		 * never ask on boards where that may lock the EC.
+		 */
+		priv->no_fans = !hp_wmi_unsafe_fan_board() &&
+			hp_wmi_fan_speed_probe(&victus_s_fan_profile_params) &&
+			hp_wmi_fan_speed_probe(&legacy_fan_profile_params);
 		goto invalid_table;
+	}
 
 	header_size = sizeof(struct victus_s_fan_table_header);
 	entry_size = sizeof(struct victus_s_fan_table_entry);

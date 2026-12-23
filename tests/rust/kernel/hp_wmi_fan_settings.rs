@@ -315,6 +315,20 @@ int main(void)
     assert(hp_wmi_setup_fan_settings(&priv) == 0);
     assert(priv.fan_profile == &victus_s_fan_profile_params);
 
+    /* No fans in the table: believed only when no speed can be read either. */
+    table_result = 0;
+    memset(table_data, 0, sizeof(table_data));
+    assert(hp_wmi_setup_fan_settings(&priv) == 0 && !priv.no_fans);
+    assert(hp_wmi_hwmon_is_visible(&priv, hwmon_pwm, hwmon_pwm_enable, CPU_FAN) == 0644);
+    legacy_rpm[0] = legacy_rpm[1] = modern_rpm[0] = modern_rpm[1] = -EIO;
+    assert(hp_wmi_setup_fan_settings(&priv) == 0 && priv.no_fans);
+    assert(hp_wmi_hwmon_is_visible(&priv, hwmon_pwm, hwmon_pwm_enable, CPU_FAN) == 0);
+    assert(hp_wmi_hwmon_is_visible(&priv, hwmon_fan, 0, CPU_FAN) == 0);
+    /* A failed table says nothing about the fans. */
+    table_result = -EIO;
+    assert(hp_wmi_setup_fan_settings(&priv) == 0 && !priv.no_fans);
+    modern_rpm[0] = 2000; modern_rpm[1] = 2800;
+
     /* Unlisted cross-over BIOS: legacy fails, modern succeeds. */
     board_profile = NULL;
     legacy_rpm[0] = legacy_rpm[1] = -EIO;
