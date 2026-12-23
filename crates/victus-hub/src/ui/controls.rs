@@ -118,6 +118,12 @@ fn wire_power(session: &Rc<Session>) {
     on_click(session, &session.built.power.apply, apply_power);
     on_click(session, &session.built.power.freq_apply, apply_frequency);
     on_click(session, &session.built.power.uv_apply, apply_undervolt);
+    for (limit, button) in super::pages::BATTERY_LIMITS.into_iter().zip(&session.built.power.battery_buttons) {
+        on_click(session, button, move |session| {
+            if commit(session, &format!("battery-limit\t{limit}")) { session.model.borrow_mut().state.battery_limit = limit; }
+            refresh_view(session);
+        });
+    }
     for (watts, button) in super::pages::POWER_GAINS.into_iter().zip(&session.built.power.gain_buttons) {
         on_click(session, button, move |session| {
             if commit(session, &format!("power-gain\t{watts}")) { session.model.borrow_mut().state.power_gain = watts; }

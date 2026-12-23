@@ -287,6 +287,7 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         model.host.mux_index = 0;
         model.host.gpu_power = !intel;
         model.host.power_gain = !intel;
+        model.host.battery_limit = !intel;
         model.state.gpu_power = 2;
         model.state.lighting.enabled = true;
         model.state.power.enabled = true;
@@ -306,6 +307,10 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         assert!(session.built.power.gain_buttons[0].has_css_class("on"));
         session.built.power.gain_buttons[2].emit_clicked();
         assert_eq!(model.borrow().state.power_gain, 10);
+        assert_eq!(session.built.power.battery_wrap.is_visible(), !intel);
+        session.built.power.battery_buttons[3].emit_clicked();
+        assert_eq!(model.borrow().state.battery_limit, 80);
+        assert!(session.built.power.battery_buttons[3].has_css_class("on"));
         assert_eq!(session.built.keyboard.zone_row.is_visible(), zones > 1);
         assert_eq!(session.built.home.gpu_name.text(), "RTX 4060");
         assert_eq!(session.built.home.footer_left.text(), "HP Victus");

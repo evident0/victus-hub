@@ -4,9 +4,9 @@ use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
 use victus_core::{
-    active_curve_drives_fans, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action, key_frames,
+    active_curve_drives_fans, battery_should_hold, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action, key_frames,
     lighting_to_value, normalize_lighting_settings, step_brightness_settings, step_effect_settings, step_increment,
-    FanConfig, FanController, FanEnable, FanIo, HardwareAction, HubResult, LightingSettings, PowerPolicy, RgbColor,
+    FanConfig, FanController, FanEnable, FanIo, HardwareAction, HubError, HubResult, LightingSettings, PowerPolicy, RgbColor,
     ANIM_INTERVAL_MS, STATIC_INTERVAL_MS, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS,
 };
 
@@ -39,6 +39,8 @@ pub struct Runtime<P: Platform> {
     undervolt: (i32, i32),
     /// Lower offsets in effect now, and when to go back unless they are kept.
     undervolt_trial: Option<((i32, i32), Instant)>,
+    /// When to look at the battery next.
+    battery_check: f64,
     suspended: bool,
     light_last_send: f64,
     light_last_color: Option<RgbColor>,
@@ -83,6 +85,7 @@ impl<P: Platform> Runtime<P> {
             last_power_apply: 0.0,
             undervolt: (0, 0),
             undervolt_trial: None,
+            battery_check: 0.0,
             suspended: false,
             light_last_send: 0.0,
             light_last_color: None,
@@ -286,6 +289,44 @@ impl<P: Platform> Runtime<P> {
         Ok(message)
     }
 
+    /// Stop charging at `limit` percent. 0 charges the battery fully again.
+    pub fn set_battery_limit(&mut self, limit: i32) -> HubResult<String> {
+        let message = if limit == 0 {
+            self.platform.hold_battery(false)?
+        } else {
+            self.hold_battery_at(limit)?;
+            format!("battery limit {limit} %")
+        };
+        self.state.battery_limit = limit;
+        self.persist();
+        Ok(message)
+    }
+
+    fn hold_battery_at(&mut self, limit: i32) -> HubResult<()> {
+        let (percent, held) = self.platform.battery().ok_or_else(|| HubError::new("battery limit is unavailable"))?;
+        let hold = battery_should_hold(limit, percent, held);
+        if hold != held { self.platform.hold_battery(hold)?; }
+        Ok(())
+    }
+
+    /// Keep the battery at its limit. The firmware only knows on and off, so look
+    /// every 30 seconds. That also catches a mode the firmware changed by itself.
+    pub fn battery_poll(&mut self, now: f64) {
+        if self.state.battery_limit == 0 || self.suspended || now < self.battery_check { return; }
+        self.battery_check = now + 30.0;
+        if let Err(error) = self.hold_battery_at(self.state.battery_limit) {
+            log::error!("battery limit failed: {error}");
+        }
+    }
+
+    /// Without this daemon nothing would start charging again.
+    pub fn release_battery(&mut self) {
+        if self.state.battery_limit != 0
+            && let Err(error) = self.platform.hold_battery(false) {
+            log::error!("battery could not be set to charge again: {error}");
+        }
+    }
+
     /// Send the firmware the user's power choices again. It may drop them when
     /// the laptop wakes or the charger is connected or removed. Nothing is sent
     /// for choices left alone.
@@ -376,6 +417,7 @@ impl<P: Platform> Runtime<P> {
         self.fan.state.on_suspend();
         self.invalidate_lighting(true);
         self.suspended = false;
+        self.battery_check = 0.0;
         self.sync_gpu_policy();
         self.apply_fan_mode();
         self.last_power_apply = 0.0;

@@ -7,7 +7,7 @@ use crate::fan::{config_from_value, config_to_value, FanConfig};
 use crate::lighting::{lighting_from_value, lighting_to_value, LightingSettings};
 use crate::power::{
     clamp_power_limit, clamp_reapply_seconds, clamp_tctl_temp, PowerPolicy, DEFAULT_POWER_LIMIT_MW,
-    DEFAULT_REAPPLY_SECONDS, DEFAULT_TCTL_TEMP_C, POWER_GAIN_MAX_W,
+    DEFAULT_REAPPLY_SECONDS, DEFAULT_TCTL_TEMP_C, POWER_GAIN_MAX_W, valid_battery_limit,
 };
 
 pub const DEFAULT_STATE_PATH: &str = "/var/lib/victus-hubd/state.json";
@@ -27,6 +27,8 @@ pub struct DaemonState {
     pub gpu_power: i32,
     /// Watts added to the shared CPU and GPU budget.
     pub power_gain: i32,
+    /// Charge at which the battery stops charging, in percent. 0 is off.
+    pub battery_limit: i32,
 }
 
 impl Default for DaemonState {
@@ -43,6 +45,7 @@ impl Default for DaemonState {
             disable_nvidia_queries: false,
             gpu_power: 0,
             power_gain: 0,
+            battery_limit: 0,
         }
     }
 }
@@ -97,6 +100,7 @@ pub fn state_to_value(state: &DaemonState) -> Value {
         "disable_nvidia_queries": state.disable_nvidia_queries,
         "gpu_power": state.gpu_power,
         "power_gain": state.power_gain,
+        "battery_limit": state.battery_limit,
         "cpu_frequency": state.cpu_frequency.map(|(min, max)| json!({"min": min, "max": max})),
     })
 }
@@ -124,6 +128,7 @@ pub fn state_from_value(raw: &Value) -> DaemonState {
         disable_nvidia_queries: raw.get("disable_nvidia_queries").and_then(Value::as_bool).unwrap_or(false),
         gpu_power: raw.get("gpu_power").and_then(Value::as_i64).filter(|level| (0..4).contains(level)).unwrap_or(0) as i32,
         power_gain: raw.get("power_gain").and_then(Value::as_i64).unwrap_or(0).clamp(0, i64::from(POWER_GAIN_MAX_W)) as i32,
+        battery_limit: raw.get("battery_limit").and_then(Value::as_i64).and_then(|limit| i32::try_from(limit).ok()).filter(|limit| valid_battery_limit(*limit)).unwrap_or(0),
     }
 }
 

@@ -115,6 +115,17 @@ pub const GPU_POWER_LEVELS: [&str; 4] = ["auto", "base", "boost", "max"];
 /// Most watts that can be added to the budget the CPU and the GPU share.
 pub const POWER_GAIN_MAX_W: i32 = 15;
 
+/// Whether a battery limit is one this program accepts: off, or 50 to 95 %.
+pub fn valid_battery_limit(limit: i32) -> bool {
+    limit == 0 || (50..=95).contains(&limit)
+}
+
+/// Whether charging should be off. It stops at the limit and starts again 5 %
+/// below it. In between it stays as the firmware has it.
+pub fn battery_should_hold(limit: i32, percent: i32, held: bool) -> bool {
+    limit != 0 && (percent >= limit || (held && percent > limit - 5))
+}
+
 /// Offsets beyond this are first tried for a while, in millivolts.
 pub const UNDERVOLT_TRIAL_BELOW_MV: i32 = -50;
 pub const UNDERVOLT_TRIAL_SECONDS: u64 = 60;

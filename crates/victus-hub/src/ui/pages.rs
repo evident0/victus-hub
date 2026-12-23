@@ -57,6 +57,8 @@ pub struct Power {
     pub gpu_buttons: Vec<Button>,
     pub gain_wrap: Box,
     pub gain_buttons: Vec<Button>,
+    pub battery_wrap: Box,
+    pub battery_buttons: Vec<Button>,
     pub uv_wrap: Box,
     pub uv_core: Slider,
     pub uv_cache: Slider,
@@ -172,6 +174,9 @@ const BASE_SENSORS: &[SensorMeta] = &[
     SensorMeta { key: "profile", group: "System", name: "System Profile", unit: "", graphable: false, min: 0.0, max: 2.0 },
     SensorMeta { key: "ram-usage", group: "Memory", name: "RAM Usage", unit: "GB", graphable: true, min: 0.0, max: 64.0 },
 ];
+
+/// The offered battery limits, in percent.
+pub const BATTERY_LIMITS: [i32; 5] = [0, 60, 70, 80, 90];
 
 /// The offered power gains, in watts.
 pub const POWER_GAINS: [i32; 4] = [0, 5, 10, 15];
@@ -551,6 +556,22 @@ fn power(host: &crate::HostView) -> (Box, Power) {
     gain_wrap.append(&gain_note);
     gain_wrap.set_visible(host.power_gain);
     page.append(&gain_wrap);
+    let (battery_row, battery_buttons) = widgets::compact_segment(&BATTERY_LIMITS.map(|limit| if limit == 0 { "Off".to_owned() } else { format!("{limit} %") }));
+    let battery_title = Label::new(Some("Battery limit"));
+    battery_title.add_css_class("row-title");
+    battery_title.set_halign(Align::Start);
+    let battery_note = Label::new(Some("Stops charging at this level and starts again 5 % below it. Works while the laptop is on: asleep or switched off, it may charge past the limit."));
+    battery_note.add_css_class("sub");
+    battery_note.set_wrap(true);
+    battery_note.set_xalign(0.0);
+    let battery_wrap = Box::new(Orientation::Vertical, 8);
+    battery_wrap.set_margin_top(16);
+    battery_wrap.append(&widgets::hairline());
+    battery_wrap.append(&battery_title);
+    battery_wrap.append(&battery_row);
+    battery_wrap.append(&battery_note);
+    battery_wrap.set_visible(host.battery_limit);
+    page.append(&battery_wrap);
     let uv_core = slider("Core offset", -250.0, 0.0, 1.0);
     let uv_cache = slider("Cache offset", -250.0, 0.0, 1.0);
     let uv_apply = accent("Apply undervolt");
@@ -573,7 +594,7 @@ fn power(host: &crate::HostView) -> (Box, Power) {
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
     page.append(&spacer);
-    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, gpu_wrap, gpu_buttons, gain_wrap, gain_buttons, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
+    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, gpu_wrap, gpu_buttons, gain_wrap, gain_buttons, battery_wrap, battery_buttons, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
     (page, power)
 }
 

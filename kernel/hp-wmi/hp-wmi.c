@@ -703,6 +703,7 @@ enum hp_wmi_commandtype {
 	HPWMI_FEATURE2_QUERY		= 0x0d,
 	HPWMI_WIRELESS2_QUERY		= 0x1b,
 	HPWMI_POSTCODEERROR_QUERY	= 0x2a,
+	HPWMI_BATTERY_CHARGE_MODE	= 0x2b,
 	HPWMI_SYSTEM_DEVICE_MODE	= 0x40,
 	HPWMI_THERMAL_PROFILE_QUERY	= 0x4c,
 	HPWMI_GRAPHICS_MUX_QUERY	= 0x52,
@@ -1883,6 +1884,70 @@ static ssize_t power_gain_store(struct device *dev,
 	return count;
 }
 
+/*
+ * battery_charge_mode: "auto" charges as usual, "inhibit" runs from the charger
+ * without charging. The firmware keeps the mode across a reboot. It also knows
+ * modes that drain the battery or prepare it for shipping. Those are never sent.
+ */
+static int hp_wmi_battery_inhibited(void)
+{
+	u8 data[4] = { 0 };
+	int ret;
+
+	ret = hp_wmi_perform_query(HPWMI_BATTERY_CHARGE_MODE, HPWMI_READ, data,
+				   sizeof(data), sizeof(data));
+	if (ret == HPWMI_RET_INVALID_PARAMETERS)
+		ret = hp_wmi_perform_query(HPWMI_BATTERY_CHARGE_MODE, HPWMI_READ,
+					   data, 0, sizeof(data));
+	if (ret)
+		return ret < 0 ? ret : -EOPNOTSUPP;
+
+	switch (data[0]) {
+	case 0x00:	/* automatic */
+	case 0x01:	/* charging */
+	case 0x02:	/* discharging */
+		return 0;
+	case 0x03:	/* held */
+	case 0x04:	/* inhibited, three ways */
+	case 0x05:
+	case 0x06:
+		return 1;
+	default:	/* 0xff: no battery */
+		return -EOPNOTSUPP;
+	}
+}
+
+static ssize_t battery_charge_mode_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	int inhibited = hp_wmi_battery_inhibited();
+
+	if (inhibited < 0)
+		return inhibited;
+
+	return sysfs_emit(buf, "%s\n", inhibited ? "inhibit" : "auto");
+}
+
+static ssize_t battery_charge_mode_store(struct device *dev,
+					 struct device_attribute *attr,
+					 const char *buf, size_t count)
+{
+	u8 data[4] = { 0 };
+	int ret;
+
+	if (sysfs_streq(buf, "inhibit"))
+		data[1] = 0x05;
+	else if (!sysfs_streq(buf, "auto"))
+		return -EINVAL;
+
+	ret = hp_wmi_perform_query(HPWMI_BATTERY_CHARGE_MODE, HPWMI_WRITE,
+				   data, sizeof(data), 0);
+	if (ret)
+		return ret < 0 ? ret : -EOPNOTSUPP;
+
+	return count;
+}
+
 static DEVICE_ATTR_RO(display);
 static DEVICE_ATTR_RO(hddtemp);
 static DEVICE_ATTR_RW(als);
@@ -1893,6 +1958,7 @@ static DEVICE_ATTR_RW(gpu_mux_mode);
 static DEVICE_ATTR_RO(gpu_mux_supported_names);
 static DEVICE_ATTR_RW(gpu_power);
 static DEVICE_ATTR_RW(power_gain);
+static DEVICE_ATTR_RW(battery_charge_mode);
 
 static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_display.attr,
@@ -1905,6 +1971,7 @@ static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_gpu_mux_supported_names.attr,
 	&dev_attr_gpu_power.attr,
 	&dev_attr_power_gain.attr,
+	&dev_attr_battery_charge_mode.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(hp_wmi);

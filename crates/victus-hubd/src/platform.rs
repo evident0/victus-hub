@@ -45,6 +45,9 @@ pub trait Platform: Send {
     fn gpu_power(&mut self, _level: i32) -> HubResult<String> { Err(HubError::new("GPU power control is unavailable")) }
     /// Add watts to the budget the CPU and the GPU share.
     fn power_gain(&mut self, _watts: i32) -> HubResult<String> { Err(HubError::new("power gain is unavailable")) }
+    /// The battery's charge in percent, and whether the firmware keeps it from charging.
+    fn battery(&self) -> Option<(i32, bool)> { None }
+    fn hold_battery(&mut self, _hold: bool) -> HubResult<String> { Err(HubError::new("battery limit is unavailable")) }
     fn capabilities(&self) -> Value;
     fn idle_elapsed(&self) -> f64;
     fn release_gpu(&mut self) {}
@@ -71,6 +74,7 @@ pub struct FakePlatform {
     pub opened_msr: bool,
     pub gpu_asleep: bool,
     pub white: bool,
+    pub battery: Option<(i32, bool)>,
     /// The firmware's on/off state, for keyboards that report one.
     pub backlight: Option<bool>,
     /// The LED level Linux reports, for keyboards with LEDs.
@@ -98,6 +102,7 @@ impl Default for FakePlatform {
             opened_msr: false,
             gpu_asleep: false,
             white: false,
+            battery: None,
             backlight: None,
             led: None,
             display: None,
@@ -219,6 +224,13 @@ impl Platform for FakePlatform {
     fn power_gain(&mut self, watts: i32) -> HubResult<String> {
         self.log.push(format!("power-gain {watts}"));
         Ok(format!("power-gain {watts}"))
+    }
+    fn battery(&self) -> Option<(i32, bool)> { self.battery }
+    fn hold_battery(&mut self, hold: bool) -> HubResult<String> {
+        let Some(battery) = &mut self.battery else { return Err(HubError::new("battery limit is unavailable")) };
+        battery.1 = hold;
+        self.log.push(format!("hold-battery {hold}"));
+        Ok("battery".into())
     }
     fn capabilities(&self) -> Value {
         json!({

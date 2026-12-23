@@ -110,6 +110,8 @@ pub struct HostView {
     pub gpu_power: bool,
     /// The firmware reports a budget shared by the CPU and the GPU.
     pub power_gain: bool,
+    /// The firmware can stop charging.
+    pub battery_limit: bool,
     pub undervolt: (i32, i32),
 }
 
@@ -133,6 +135,7 @@ impl Default for HostView {
             gpu_name: String::new(),
             gpu_power: false,
             power_gain: false,
+            battery_limit: false,
             undervolt: (0, 0),
         }
     }

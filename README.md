@@ -39,6 +39,9 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   firmware has these controls.
 - **Power gain** — up to 15 W more for the CPU and GPU together, as in OMEN
   Gaming Hub. Shown where the firmware reports such a budget.
+- **Battery limit** — stop charging at 60 to 90 % while the laptop is on. Shown
+  where the firmware can stop charging. The daemon does the watching, so the
+  battery charges normally again when it stops, and while the laptop is off.
 - **Intel undervolt** — core and cache voltage offsets below the frequency
   controls, from -250 to 0 mV. Requires the `msr` kernel module
   (`sudo modprobe msr`) and unlocked firmware voltage control. Apply errors

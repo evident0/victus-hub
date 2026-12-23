@@ -460,6 +460,12 @@ impl Platform for SysPlatform {
     fn power_gain(&mut self, watts: i32) -> HubResult<String> {
         victus_hw::write_power_gain(&self.mux, watts)
     }
+    fn battery(&self) -> Option<(i32, bool)> {
+        victus_hw::read_battery_percent(&self.power_supply).zip(victus_hw::read_battery_inhibited(&self.mux))
+    }
+    fn hold_battery(&mut self, hold: bool) -> HubResult<String> {
+        victus_hw::write_battery_inhibited(&self.mux, hold)
+    }
     fn capabilities(&self) -> Value {
         let mut value = detect_capabilities(&self.hwmon_class, &self.leds, &self.mux).to_value();
         if let Some((_, keys)) = self.per_key() {

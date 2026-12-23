@@ -4,7 +4,7 @@ use std::time::Instant;
 use victus_core::{
     config_from_value, format_sensors_response, format_status, lighting_from_value, match_request, parse_ints,
     parse_json_object, power_from_value, unknown_sensor_keys, validate_frequency, validate_intel_power,
-    validate_ryzenadj, validate_shortcut, validate_undervolt, HubError, HubResult, SensorSnapshot, GPU_POWER_LEVELS, POWER_GAIN_MAX_W,
+    validate_ryzenadj, validate_shortcut, validate_undervolt, HubError, HubResult, SensorSnapshot, valid_battery_limit, GPU_POWER_LEVELS, POWER_GAIN_MAX_W,
 };
 
 use crate::auth::Peer;
@@ -53,6 +53,11 @@ fn handle<P: Platform>(runtime: &mut Runtime<P>, peer: &Peer, prefix: &str, body
             let watts = one_int(body, "power-gain")?;
             if !(0..=POWER_GAIN_MAX_W).contains(&watts) { return Err(HubError::new("power gain must be 0 to 15 W")); }
             Ok(ok(&runtime.set_power_gain(watts)?))
+        }
+        "battery-limit\t" => {
+            let limit = one_int(body, "battery-limit")?;
+            if !valid_battery_limit(limit) { return Err(HubError::new("battery limit must be 0 (off) or 50 to 95 %")); }
+            Ok(ok(&runtime.set_battery_limit(limit)?))
         }
         "fan-auto" => Ok(ok(&runtime.platform.pwm_enable(2)?)),
         "fan-max" => Ok(ok(&runtime.platform.pwm_max()?)),

@@ -450,3 +450,38 @@ fn a_chosen_gpu_power_is_sent_again_when_the_firmware_may_have_dropped_it() {
     assert_eq!(sent(&mut runtime), 2);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_battery_stops_at_its_limit_and_is_released_with_the_daemon() {
+    let dir = offline_scratch("battery");
+    let mut runtime = runtime(&dir);
+    let peer = crate::auth::Peer { uid: 0, pid: 1, authorized: true };
+    let ask = |runtime: &mut Runtime<FakePlatform>, limit: i32| crate::dispatch::dispatch(runtime, &peer, &format!("battery-limit\t{limit}"));
+    // Nothing is stored where the firmware cannot do it.
+    assert!(ask(&mut runtime, 80).starts_with("ERR"));
+    assert_eq!(runtime.snapshot().battery_limit, 0);
+    runtime.platform.battery = Some((60, false));
+    assert!(ask(&mut runtime, 30).starts_with("ERR") && ask(&mut runtime, 100).starts_with("ERR"));
+    assert!(ask(&mut runtime, 80).starts_with("OK"));
+    let mut now = 0.0;
+    let mut at = |runtime: &mut Runtime<FakePlatform>, percent: i32| {
+        now += 30.0;
+        runtime.platform.battery.as_mut().unwrap().0 = percent;
+        runtime.battery_poll(now);
+        runtime.platform.battery.unwrap().1
+    };
+    for (percent, held) in [(79, false), (80, true), (81, true), (76, true), (75, false), (79, false), (80, true)] {
+        assert_eq!(at(&mut runtime, percent), held, "{percent}");
+    }
+    assert_eq!(runtime.platform.log.iter().filter(|line| line.starts_with("hold-battery")).count(), 3, "written only on change");
+    // The firmware forgot it.
+    runtime.platform.battery = Some((82, false));
+    assert!(at(&mut runtime, 82));
+    runtime.release_battery();
+    assert_eq!(runtime.platform.battery, Some((82, false)));
+    assert_eq!(victus_core::load_state(&dir.join("state.json")).battery_limit, 80);
+    assert!(at(&mut runtime, 82));
+    assert!(ask(&mut runtime, 0).starts_with("OK"));
+    assert!(!at(&mut runtime, 100));
+    let _ = std::fs::remove_dir_all(dir);
+}

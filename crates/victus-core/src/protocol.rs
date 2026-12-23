@@ -278,6 +278,7 @@ pub fn match_request(request: &str) -> Option<(&'static str, &str)> {
         "gpu-mux-mode\t",
         "gpu-power\t",
         "power-gain\t",
+        "battery-limit\t",
         "fan-config\t",
         "initialize-state\t",
         "fan-auto",

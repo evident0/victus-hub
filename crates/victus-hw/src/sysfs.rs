@@ -201,6 +201,31 @@ pub fn write_power_gain(platform: &Path, watts: i32) -> HubResult<String> {
     write_sysfs(&platform.join("power_gain"), &watts.to_string())
 }
 
+/// Whether the firmware keeps the battery from charging, or `None` where that
+/// cannot be controlled.
+pub fn read_battery_inhibited(platform: &Path) -> Option<bool> {
+    match read_text(&platform.join("battery_charge_mode"))?.as_str() {
+        "auto" => Some(false),
+        "inhibit" => Some(true),
+        _ => None,
+    }
+}
+
+pub fn write_battery_inhibited(platform: &Path, inhibited: bool) -> HubResult<String> {
+    write_sysfs(&platform.join("battery_charge_mode"), if inhibited { "inhibit" } else { "auto" })
+}
+
+/// Charge of the laptop's own battery in percent. Mice and headsets are batteries
+/// with the scope "Device".
+pub fn read_battery_percent(power_supply: &Path) -> Option<i32> {
+    fs::read_dir(power_supply).ok()?.flatten().map(|entry| entry.path())
+        .filter(|path| read_text(&path.join("type")).as_deref() == Some("Battery")
+            && read_text(&path.join("scope")).as_deref() != Some("Device")
+            && read_text(&path.join("present")).as_deref() != Some("0"))
+        .find_map(|path| read_int(&path.join("capacity")))
+        .map(|percent| percent as i32)
+}
+
 pub fn write_gpu_power(platform: &Path, level: i32) -> HubResult<String> {
     let name = usize::try_from(level).ok().and_then(|level| GPU_POWER_LEVELS.get(level))
         .ok_or_else(|| HubError::new("GPU power level out of range"))?;
@@ -216,6 +241,7 @@ pub struct HardwareCapabilities {
     pub gpu_mux: Option<GpuMuxState>,
     pub gpu_power: bool,
     pub power_gain: bool,
+    pub battery_limit: bool,
 }
 
 impl HardwareCapabilities {
@@ -234,6 +260,7 @@ impl HardwareCapabilities {
             })),
             "gpu_power": self.gpu_power,
             "power_gain": self.power_gain,
+            "battery_limit": self.battery_limit,
         })
     }
 }
@@ -261,6 +288,7 @@ pub fn detect_capabilities(hwmon_class: &Path, leds: &Path, mux_platform: &Path)
         gpu_mux: read_gpu_mux(mux_platform),
         gpu_power: read_gpu_power(mux_platform).is_some(),
         power_gain: read_power_gain(mux_platform).is_some(),
+        battery_limit: read_battery_inhibited(mux_platform).is_some(),
     }
 }
 

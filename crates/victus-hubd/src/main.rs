@@ -84,6 +84,7 @@ fn main() {
     {
         let mut guard = runtime.lock().expect("runtime lock");
         guard.finish_undervolt();
+        guard.release_battery();
         guard.prepare_sleep();
     }
     keyboard.stop();
@@ -217,7 +218,12 @@ fn spawn_loops(runtime: Arc<Mutex<Runtime<SysPlatform>>>, commands: Arc<Mutex<Sy
                 (guard.fan_needs_gpu_temp(), guard.nvidia_queries_disabled(), guard.is_suspended())
             };
             gpu.policy(policy.0, policy.1, policy.2);
-            fan_runtime.lock().expect("runtime lock").fan_poll(mono());
+            {
+                let mut guard = fan_runtime.lock().expect("runtime lock");
+                guard.fan_poll(mono());
+                // Not after the main thread has let the battery charge again.
+                if !fan_stop.load(Ordering::Relaxed) { guard.battery_poll(mono()); }
+            }
             thread::sleep(Duration::from_secs(1));
         }
     });
