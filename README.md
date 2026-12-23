@@ -34,7 +34,7 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
 - **Power limits** — set Sustained (sPPT), Fast (fPPT), and Slow limits,
   plus Tctl temperature, through `ryzenadj` for AMD CPUs. Intel CPUs show
   PL1 (long-term) and PL2 (short-term) limits using Linux RAPL.
-- **GPU power** — Base, Boost (NVIDIA Dynamic Boost), Max (Dynamic Boost and
+- **GPU power** (in Settings) — Base, Boost (NVIDIA Dynamic Boost), Max (Dynamic Boost and
   a raised limit), or Auto to go with the power mode. Shown where the
   firmware has these controls.
 - **Fan mode for each power mode** — Eco, Balanced and Performance can each
@@ -43,9 +43,9 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   own fan instead of both following the higher one.
 - **Full fan speed with an end** — Max can return to Auto once the laptop has
   cooled down, or after 15, 30 or 60 minutes.
-- **Power gain** — up to 15 W more for the CPU and GPU together, as in OMEN
+- **Power gain** (in Settings) — up to 15 W more for the CPU and GPU together, as in OMEN
   Gaming Hub. Shown where the firmware reports such a budget.
-- **Battery limit** — stop charging at 60 to 90 % while the laptop is on. Shown
+- **Battery limit** (in Settings) — stop charging at 50 to 95 % while the laptop is on. Shown
   where the firmware can stop charging. The daemon does the watching, so the
   battery charges normally again when it stops, and while the laptop is off.
 - **Intel undervolt** — core and cache voltage offsets below the frequency

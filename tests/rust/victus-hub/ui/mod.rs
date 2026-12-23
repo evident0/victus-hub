@@ -308,18 +308,23 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         assert_eq!(session.built.fans.max_return.selected(), u32::from(intel));
         session.built.fans.max_return.set_selected(3);
         assert_eq!(model.borrow().state.fan.max_return, "30");
-        assert_eq!(session.built.power.gpu_wrap.is_visible(), !intel);
-        assert!(session.built.power.gpu_buttons[2].has_css_class("on"));
-        session.built.power.gpu_buttons[3].emit_clicked();
+        let settings = &session.built.settings;
+        for wrap in [&settings.gpu_wrap, &settings.gain_wrap, &settings.limit_wrap] { assert_eq!(wrap.is_visible(), !intel); }
+        assert!(settings.gpu_buttons[2].has_css_class("on"));
+        settings.gpu_buttons[3].emit_clicked();
         assert_eq!(model.borrow().state.gpu_power, 3);
-        assert_eq!(session.built.power.gain_wrap.is_visible(), !intel);
-        assert!(session.built.power.gain_buttons[0].has_css_class("on"));
-        session.built.power.gain_buttons[2].emit_clicked();
-        assert_eq!(model.borrow().state.power_gain, 10);
-        assert_eq!(session.built.power.battery_wrap.is_visible(), !intel);
-        session.built.power.battery_buttons[3].emit_clicked();
-        assert_eq!(model.borrow().state.battery_limit, 80);
-        assert!(session.built.power.battery_buttons[3].has_css_class("on"));
+        // Showing the page sends nothing, and no limit is shown as 100 %.
+        assert_eq!((settings.limit.scale.value(), settings.limit.value.value(), settings.gain.scale.value()), (100.0, 100.0, 0.0));
+        assert!(session.firmware_at.get().is_none());
+        settings.limit.scale.set_value(80.0);
+        settings.gain.value.set_value(10.0);
+        assert_eq!(model.borrow().state.battery_limit, 0, "only sent once the slider is still");
+        assert!(session.firmware_at.get().is_some());
+        std::thread::sleep(Duration::from_millis(600));
+        settle_ui();
+        assert_eq!((model.borrow().state.battery_limit, model.borrow().state.power_gain), (80, 10));
+        assert_eq!((settings.limit.value.value(), settings.gain.scale.value()), (80.0, 10.0));
+        assert_eq!([49.6, 95.0, 96.0, 100.0].map(super::actions::battery_limit_from_slider), [50, 95, 0, 0]);
         assert_eq!(session.built.keyboard.zone_row.is_visible(), zones > 1);
         assert_eq!(session.built.home.gpu_name.text(), "RTX 4060");
         assert_eq!(session.built.home.footer_left.text(), "HP Victus");
@@ -328,9 +333,9 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         for index in [0, 1, 2, 3, 5] {
             show_page(&session, index);
             snapshot_ui(&session, &format!("{name}-{}", PAGE_NAMES[index]));
-            if let Some(scroll) = session.built.stack.visible_child().and_downcast::<gtk4::ScrolledWindow>().filter(|_| index == 1) {
-                scroll.vadjustment().set_value(f64::MAX);
-                snapshot_ui(&session, &format!("{name}-power-end"));
+            if index == 5 && let Some(page) = session.built.settings.limit_wrap.ancestor(gtk4::ScrolledWindow::static_type()).and_downcast::<gtk4::ScrolledWindow>() {
+                page.vadjustment().set_value(f64::MAX);
+                snapshot_ui(&session, &format!("{name}-settings-end"));
             }
             assert_eq!(session.window.width(), page_width(index));
         }

@@ -77,6 +77,8 @@ pub(super) struct Session {
     pub(super) nav_ticking: Cell<bool>,
     pub(super) anim: Cell<f64>,
     pub(super) light_at: Cell<Option<Instant>>,
+    /// When to send the battery limit and power gain sliders.
+    pub(super) firmware_at: Cell<Option<Instant>>,
     pub(super) fan_at: Cell<Option<Instant>>,
     pub(super) curve_cpu: Cell<bool>,
     pub(super) drag: Cell<Option<usize>>,

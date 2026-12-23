@@ -483,6 +483,29 @@ pub(super) fn schedule(session: &Session, lighting: bool) {
     arm_tick(session);
 }
 
+/// Send the sliders once they have been still for a moment.
+pub(super) fn schedule_firmware(session: &Session) {
+    session.firmware_at.set(Some(Instant::now() + 2 * DEBOUNCE));
+    arm_tick(session);
+}
+
+/// Send what the user changed. `refresh_view` puts a refused slider back.
+pub(super) fn flush_firmware(session: &Session) {
+    let settings = &session.built.settings;
+    let limit = battery_limit_from_slider(settings.limit.scale.value());
+    let gain = super::paint::round_i32(settings.gain.scale.value());
+    let (old_limit, old_gain) = { let model = session.model.borrow(); (model.state.battery_limit, model.state.power_gain) };
+    if limit != old_limit && commit(session, &format!("battery-limit\t{limit}")) { session.model.borrow_mut().state.battery_limit = limit; }
+    if gain != old_gain && commit(session, &format!("power-gain\t{gain}")) { session.model.borrow_mut().state.power_gain = gain; }
+    super::view::refresh_view(session);
+}
+
+/// The slider ends at 100 %, which is no limit. The daemon's highest is 95 %.
+pub(super) fn battery_limit_from_slider(value: f64) -> i32 {
+    let limit = super::paint::round_i32(value);
+    if limit > 95 { 0 } else { limit }
+}
+
 pub(super) fn take_due(slot: &Cell<Option<Instant>>) -> bool {
     match slot.get() {
         Some(deadline) if Instant::now() >= deadline => {

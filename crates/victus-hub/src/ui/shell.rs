@@ -280,6 +280,7 @@ pub(super) fn build_ui(
         nav_ticking: Cell::new(false),
         anim: Cell::new(0.0),
         light_at: Cell::new(None),
+        firmware_at: Cell::new(None),
         fan_at: Cell::new(None),
         curve_cpu: Cell::new(true),
         drag: Cell::new(None),
@@ -463,7 +464,7 @@ pub(super) fn arm_tick(session: &Session) {
         && model.state.lighting.enabled && !model.host.keyboard_white && effect_is_animated(&model.state.lighting.effect);
     let preview = model.offline && session.charts.has_visible();
     drop(model);
-    let delay = if animated || session.light_at.get().is_some() || session.fan_at.get().is_some() { Duration::from_millis(50) }
+    let delay = if animated || session.light_at.get().is_some() || session.fan_at.get().is_some() || session.firmware_at.get().is_some() { Duration::from_millis(50) }
         else if preview { Duration::from_secs(1) } else { return };
     let due = Instant::now() + delay;
     if session.timer_due.get().is_some_and(|existing| existing <= due) { return; }

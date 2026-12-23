@@ -62,6 +62,9 @@ pub(super) fn on_tick(session: &Session) {
     if take_due(&session.light_at) {
         flush_lighting(session);
     }
+    if take_due(&session.firmware_at) {
+        super::actions::flush_firmware(session);
+    }
     if take_due(&session.fan_at) {
         flush_fan(session);
     }
@@ -226,9 +229,14 @@ pub(super) fn refresh_view(session: &Session) {
     ));
     session.built.fans.info.set_text(fan_description(mode));
     session.built.power.head_status.set_text(&power_head(&model.snapshot));
-    widgets::mark(&session.built.power.gpu_buttons, usize::try_from(model.state.gpu_power).ok());
-    widgets::mark(&session.built.power.gain_buttons, super::pages::POWER_GAINS.iter().position(|watts| *watts == model.state.power_gain));
-    widgets::mark(&session.built.power.battery_buttons, super::pages::BATTERY_LIMITS.iter().position(|limit| *limit == model.state.battery_limit));
+    widgets::mark(&session.built.settings.gpu_buttons, usize::try_from(model.state.gpu_power).ok());
+    if session.firmware_at.get().is_none() {
+        let limit = if model.state.battery_limit == 0 { 100 } else { model.state.battery_limit };
+        let suppressed = session.suppress.replace(true);
+        super::labels::program_power_slider(&session.built.settings.limit, f64::from(limit));
+        super::labels::program_power_slider(&session.built.settings.gain, f64::from(model.state.power_gain));
+        session.suppress.set(suppressed);
+    }
     let mux_index = model.host.mux.iter().position(|choice| choice.index == model.host.mux_index);
     drop(model);
     widgets::mark(&session.built.home.profile_buttons, usize::try_from(profile.clamp(0, 2)).ok());

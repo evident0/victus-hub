@@ -53,12 +53,6 @@ pub struct Power {
     pub freq_max: Slider,
     pub freq_note: Label,
     pub freq_apply: Button,
-    pub gpu_wrap: Box,
-    pub gpu_buttons: Vec<Button>,
-    pub gain_wrap: Box,
-    pub gain_buttons: Vec<Button>,
-    pub battery_wrap: Box,
-    pub battery_buttons: Vec<Button>,
     pub uv_wrap: Box,
     pub uv_core: Slider,
     pub uv_cache: Slider,
@@ -132,6 +126,12 @@ pub struct Settings {
     pub head_status: Label,
     pub battery: Switch,
     pub fan_modes: Switch,
+    pub gpu_wrap: Box,
+    pub gpu_buttons: Vec<Button>,
+    pub gain_wrap: Box,
+    pub gain: Slider,
+    pub limit_wrap: Box,
+    pub limit: Slider,
     pub nvidia: Switch,
     pub hardware: Switch,
     pub shortcut: Label,
@@ -179,12 +179,6 @@ const BASE_SENSORS: &[SensorMeta] = &[
     SensorMeta { key: "profile", group: "System", name: "System Profile", unit: "", graphable: false, min: 0.0, max: 2.0 },
     SensorMeta { key: "ram-usage", group: "Memory", name: "RAM Usage", unit: "GB", graphable: true, min: 0.0, max: 64.0 },
 ];
-
-/// The offered battery limits, in percent.
-pub const BATTERY_LIMITS: [i32; 5] = [0, 60, 70, 80, 90];
-
-/// The offered power gains, in watts.
-pub const POWER_GAINS: [i32; 4] = [0, 5, 10, 15];
 
 pub fn fan_pairs(modes: &[String]) -> Vec<(&'static str, &'static str, &'static str)> {
     const ALL: &[(&str, &str, &str)] = &[
@@ -267,11 +261,11 @@ pub fn build(model: &crate::Model) -> Built {
     stack.set_hexpand(true);
     stack.set_vexpand(true);
     let (home_page, home) = home(model);
-    let (power_page, power) = power(&model.host);
+    let (power_page, power) = power(model.host.intel);
     let (fans_page, fans) = fans(&model.host);
     let (keyboard_page, keyboard) = keyboard(model.zones, model.host.keyboard_white);
     let (sensors_page, sensors) = sensors();
-    let (settings_page, settings) = settings(&model.host.product);
+    let (settings_page, settings) = settings(&model.host);
     stack_page(&stack, "home", &home_page);
     stack_page(&stack, "power", &power_page);
     stack_page(&stack, "fans", &fans_page);
@@ -459,8 +453,7 @@ fn light_jump() -> (Button, Label, DrawingArea) {
     (button, sub, mini)
 }
 
-fn power(host: &crate::HostView) -> (Box, Power) {
-    let intel = host.intel;
+fn power(intel: bool) -> (Box, Power) {
     let page = column();
     let (head_row, _, head_status) = head("Power");
     head_status.set_max_width_chars(54);
@@ -526,57 +519,6 @@ fn power(host: &crate::HostView) -> (Box, Power) {
     freq_wrap.append(&freq_sliders);
     freq_wrap.append(&freq_note);
     page.append(&freq_wrap);
-    let (gpu_row, gpu_buttons) = widgets::compact_segment(&["Auto", "Base", "Boost", "Max"]);
-    for (button, tip) in gpu_buttons.iter().zip([
-        "Goes with the profile: Base in Eco, Boost in Balanced, Max in Performance",
-        "The GPU's plain power limit",
-        "Adds power the CPU leaves unused (Dynamic Boost)",
-        "Raises the limit itself as well (cTGP)",
-    ]) {
-        button.set_tooltip_text(Some(tip));
-    }
-    let gpu_title = Label::new(Some("GPU power"));
-    gpu_title.add_css_class("row-title");
-    gpu_title.set_halign(Align::Start);
-    let gpu_wrap = Box::new(Orientation::Vertical, 8);
-    gpu_wrap.set_margin_top(16);
-    gpu_wrap.append(&widgets::hairline());
-    gpu_wrap.append(&gpu_title);
-    gpu_wrap.append(&gpu_row);
-    gpu_wrap.set_visible(host.gpu_power);
-    page.append(&gpu_wrap);
-    let (gain_row, gain_buttons) = widgets::compact_segment(&POWER_GAINS.map(|watts| if watts == 0 { "Off".to_owned() } else { format!("+{watts} W") }));
-    let gain_title = Label::new(Some("Power gain"));
-    gain_title.add_css_class("row-title");
-    gain_title.set_halign(Align::Start);
-    let gain_note = Label::new(Some("Raises the power the CPU and GPU share, which Dynamic Boost gives to the GPU. The laptop runs warmer."));
-    gain_note.add_css_class("sub");
-    gain_note.set_wrap(true);
-    gain_note.set_xalign(0.0);
-    let gain_wrap = Box::new(Orientation::Vertical, 8);
-    gain_wrap.set_margin_top(16);
-    gain_wrap.append(&widgets::hairline());
-    gain_wrap.append(&gain_title);
-    gain_wrap.append(&gain_row);
-    gain_wrap.append(&gain_note);
-    gain_wrap.set_visible(host.power_gain);
-    page.append(&gain_wrap);
-    let (battery_row, battery_buttons) = widgets::compact_segment(&BATTERY_LIMITS.map(|limit| if limit == 0 { "Off".to_owned() } else { format!("{limit} %") }));
-    let battery_title = Label::new(Some("Battery limit"));
-    battery_title.add_css_class("row-title");
-    battery_title.set_halign(Align::Start);
-    let battery_note = Label::new(Some("Stops charging at this level and starts again 5 % below it. Works while the laptop is on: asleep or switched off, it may charge past the limit."));
-    battery_note.add_css_class("sub");
-    battery_note.set_wrap(true);
-    battery_note.set_xalign(0.0);
-    let battery_wrap = Box::new(Orientation::Vertical, 8);
-    battery_wrap.set_margin_top(16);
-    battery_wrap.append(&widgets::hairline());
-    battery_wrap.append(&battery_title);
-    battery_wrap.append(&battery_row);
-    battery_wrap.append(&battery_note);
-    battery_wrap.set_visible(host.battery_limit);
-    page.append(&battery_wrap);
     let uv_core = slider("Core offset", -250.0, 0.0, 1.0);
     let uv_cache = slider("Cache offset", -250.0, 0.0, 1.0);
     let uv_apply = accent("Apply undervolt");
@@ -599,7 +541,7 @@ fn power(host: &crate::HostView) -> (Box, Power) {
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
     page.append(&spacer);
-    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, gpu_wrap, gpu_buttons, gain_wrap, gain_buttons, battery_wrap, battery_buttons, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
+    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
     (page, power)
 }
 
@@ -884,7 +826,18 @@ fn sensors() -> (Box, Sensors) {
     (page, Sensors { list, rows, collapsed })
 }
 
-fn settings(product: &str) -> (Box, Settings) {
+/// A setting with its control below the text instead of beside it.
+fn tall_row(title: &str, subtitle: &str, control: &Box) -> Box {
+    let text = settings_row(title, subtitle, &Box::new(Orientation::Horizontal, 0));
+    text.set_margin_bottom(0);
+    let wrap = Box::new(Orientation::Vertical, 0);
+    wrap.append(&text);
+    wrap.append(control);
+    wrap.append(&widgets::hairline());
+    wrap
+}
+
+fn settings(host: &crate::HostView) -> (Box, Settings) {
     let page = Box::new(Orientation::Vertical, 0);
     page.add_css_class("victus-page");
     page.set_vexpand(true);
@@ -893,7 +846,7 @@ fn settings(product: &str) -> (Box, Settings) {
     header.set_vexpand(false);
     header.set_margin_bottom(16);
     let (head_row, _, head_status) = head("Settings");
-    head_status.set_text(product);
+    head_status.set_text(&host.product);
     header.append(&head_row);
     page.append(&header);
     let body = column();
@@ -901,32 +854,44 @@ fn settings(product: &str) -> (Box, Settings) {
     body.set_margin_end(16);
     body.set_margin_bottom(8);
     let battery = widgets::switch();
-    let nvidia = widgets::switch();
-    let hardware = widgets::switch();
-    body.append(&settings_row(
-        "Power save on battery",
-        "Switch to Power Save on battery; restore the previous mode on AC unless you manually change modes while Victus Hub is running",
-        &battery,
-    ));
+    body.append(&settings_row("Eco on battery", "Goes back when you plug in", &battery));
     body.append(&widgets::hairline());
+    let limit = slider("", 50.0, 100.0, 1.0);
+    let limit_wrap = tall_row("Battery limit", "Stops charging here while the laptop is on. 100 % is no limit", &limit.row);
+    limit_wrap.set_visible(host.battery_limit);
+    body.append(&limit_wrap);
+    let (gpu_row, gpu_buttons) = widgets::compact_segment(&["Auto", "Base", "Boost", "Max"]);
+    for (button, tip) in gpu_buttons.iter().zip([
+        "Base in Eco, Boost in Balanced, Max in Performance",
+        "The normal limit",
+        "Adds power the CPU leaves unused",
+        "Boost with a higher limit",
+    ]) {
+        button.set_tooltip_text(Some(tip));
+    }
+    gpu_row.set_margin_top(8);
+    gpu_row.set_margin_bottom(14);
+    let gpu_wrap = tall_row("GPU power", "Auto follows the power mode", &gpu_row);
+    gpu_wrap.set_visible(host.gpu_power);
+    body.append(&gpu_wrap);
+    let gain = slider("", 0.0, f64::from(victus_core::POWER_GAIN_MAX_W), 1.0);
+    let gain_wrap = tall_row("Power gain", "Extra watts for the CPU and GPU. Runs warmer", &gain.row);
+    gain_wrap.set_visible(host.power_gain);
+    body.append(&gain_wrap);
+    for slider in [&limit, &gain] {
+        // The title is above, so the slider needs no name beside it.
+        if let Some(name) = slider.row.first_child() { name.set_visible(false); }
+        slider.row.set_margin_top(4);
+        widgets::scroll_past(&slider.row);
+    }
     let fan_modes = widgets::switch();
-    body.append(&settings_row(
-        "Fan mode for each power mode",
-        "Eco, Balanced and Performance each remember their own fan mode and return to it",
-        &fan_modes,
-    ));
+    body.append(&settings_row("Fans per power mode", "Each mode remembers its own fan setting", &fan_modes));
     body.append(&widgets::hairline());
-    body.append(&settings_row(
-        "Disable NVIDIA GPU queries",
-        "Skip NVIDIA sensors and GPU-name detection, including NVML and nvidia-smi, to avoid waking the GPU and save battery. Only applies in Power Save mode.",
-        &nvidia,
-    ));
+    let nvidia = widgets::switch();
+    body.append(&settings_row("Hide GPU readings in Eco", "Lets the NVIDIA GPU sleep to save battery", &nvidia));
     body.append(&widgets::hairline());
-    body.append(&settings_row(
-        "Keyboard control shortcuts",
-        "Left Ctrl + Left Shift + ↑ / ↓: brightness in 25% steps\nLeft Ctrl + Left Shift + ← / →: previous / next lighting effect (including Off)\nLeft Ctrl + Left Shift + M: cycle performance mode",
-        &hardware,
-    ));
+    let hardware = widgets::switch();
+    body.append(&settings_row("Keyboard shortcuts", "Left Ctrl + Left Shift with:\n↑ ↓ brightness · ← → effect · M power mode", &hardware));
     body.append(&widgets::hairline());
     let shortcut = Label::new(Some("Not set"));
     shortcut.add_css_class("mono");
@@ -939,7 +904,7 @@ fn settings(product: &str) -> (Box, Settings) {
     controls.append(&shortcut);
     controls.append(&shortcut_set);
     controls.append(&shortcut_clear);
-    body.append(&settings_row("Program shortcut", "Ctrl/Alt/Super + key, or a function/OMEN key; capture with this window focused", &controls));
+    body.append(&settings_row("Open with a key", "F or OMEN key, or Ctrl, Alt or Super + key", &controls));
     body.append(&widgets::hairline());
     let update = pill("Check for updates");
     let update_status = Label::new(None);
@@ -948,7 +913,7 @@ fn settings(product: &str) -> (Box, Settings) {
     update_status.set_wrap(true);
     update_status.set_xalign(0.0);
     update_status.set_visible(false);
-    body.append(&settings_row("Updates", "Check GitHub releases and reinstall Victus Hub", &update));
+    body.append(&settings_row("Updates", "New versions from GitHub", &update));
     body.append(&update_status);
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
@@ -969,6 +934,6 @@ fn settings(product: &str) -> (Box, Settings) {
     version.add_css_class("footer-text");
     actions.append(&version);
     page.append(&actions);
-    let settings = Settings { head_status, battery, fan_modes, nvidia, hardware, shortcut, shortcut_set, shortcut_clear, update, update_status, diagnostics };
+    let settings = Settings { head_status, battery, fan_modes, gpu_wrap, gpu_buttons, gain_wrap, gain, limit_wrap, limit, nvidia, hardware, shortcut, shortcut_set, shortcut_clear, update, update_status, diagnostics };
     (page, settings)
 }
