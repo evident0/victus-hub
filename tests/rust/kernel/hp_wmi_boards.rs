@@ -39,6 +39,11 @@ fn every_board_is_listed_once_with_its_verified_thermal_layout() {
         ("8C9D", "omen_v1_unknown_ec_board_params"),
         ("8CC0", "omen_v1_unknown_ec_board_params"),
         ("8F21", "omen_v1_unknown_ec_board_params"),
+        ("8C74", "omen_v1_unknown_ec_board_params"),
+        ("8F1E", "omen_v1_firmware_gpu_board_params"),
+        // As in the mainline driver.
+        ("8DE1", "victus_s_board_params"),
+        ("8F1C", "omen_v1_legacy_board_params"),
     ] {
         assert_eq!(boards.get(board).map(String::as_str), Some(params), "{board}");
     }

@@ -213,6 +213,13 @@ static const struct hp_wmi_board_params victus_s_firmware_gpu_board_params = {
 	.firmware_gpu_power	= true,
 };
 
+/* 8F1E: the GPU power commands fail in every report (Ohman #208). */
+static const struct hp_wmi_board_params omen_v1_firmware_gpu_board_params = {
+	.thermal_profile	= &omen_v1_unknown_ec_thermal_params,
+	.fan_profile		= &victus_s_fan_profile_params,
+	.firmware_gpu_power	= true,
+};
+
 
 
 /* #238: 878A rejects 0x2e and its fan reads can lock the EC at boot.
@@ -535,6 +542,16 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&omen_v1_no_ec_board_params,
 	},
 	{
+		/* 8DE1: HP Laptop 15-fd1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8DE1") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
+		/* 8C74: OMEN Gaming Laptop 17-db0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C74") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
 		/* 8DCF: Victus by HP Gaming Laptop 15-fa2xxx */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8DCF") },
 		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
@@ -591,6 +608,16 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		/* 8EEF: OMEN HyperX Gaming Laptop 15/16 */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8EEF") },
 		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8F1C: OMEN Gaming Laptop 16-am2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8F1C") },
+		.driver_data = (void *)&omen_v1_legacy_board_params,
+	},
+	{
+		/* 8F1E: HyperX OMEN Gaming Laptop 16-am2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8F1E") },
+		.driver_data = (void *)&omen_v1_firmware_gpu_board_params,
 	},
 	{
 		/* 8F21: HyperX OMEN Gaming Laptop 16-ap1xxx */
