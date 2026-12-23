@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::sysfs::{hwmon_dirs, read_int, read_text};
@@ -154,15 +155,27 @@ pub fn nvml_may_close(status_file: Option<&Path>) -> bool {
     !status_file.and_then(read_text).is_some_and(|text| text.eq_ignore_ascii_case("suspended") || text.eq_ignore_ascii_case("suspending"))
 }
 
-/// Load `libnvidia-ml.so.1` only when a caller asks. Tests never call this.
+/// An NVML session. `libnvidia-ml.so.1` is loaded only when a caller asks.
 pub struct Nvml {
-    library: libloading::Library,
+    library: &'static libloading::Library,
 }
+
+/// The library stays loaded for the life of the process. It keeps an eventfd
+/// from its first `nvmlInit_v2` and reuses it, but never closes it: loading the
+/// library again for every session would leave one more behind each time.
+static NVML_LIBRARY: OnceLock<libloading::Library> = OnceLock::new();
 
 impl Nvml {
     pub fn open() -> Option<Self> {
+        Self::open_library(&NVML_LIBRARY, "libnvidia-ml.so.1".as_ref())
+    }
+
+    fn open_library(loaded: &'static OnceLock<libloading::Library>, name: &std::ffi::OsStr) -> Option<Self> {
         unsafe {
-            let library = libloading::Library::new("libnvidia-ml.so.1").ok()?;
+            if loaded.get().is_none() {
+                let _ = loaded.set(libloading::Library::new(name).ok()?);
+            }
+            let library = loaded.get()?;
             let init: libloading::Symbol<unsafe extern "C" fn() -> i32> = library.get(b"nvmlInit_v2").ok()?;
             if init() != 0 {
                 return None;
