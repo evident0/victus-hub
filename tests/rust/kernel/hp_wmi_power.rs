@@ -93,6 +93,8 @@ struct hp_wmi_board_params { bool firmware_gpu_power; };
 static const struct hp_wmi_board_params board_params;
 static const struct hp_wmi_board_params *active_board_params = &board_params;
 static enum platform_profile_option active_platform_profile;
+enum hp_gpu_power { HP_GPU_POWER_AUTO, HP_GPU_POWER_BASE, HP_GPU_POWER_BOOST, HP_GPU_POWER_MAX };
+static enum hp_gpu_power gpu_power_choice;
 static u8 mode;
 static bool ctgp, ppab;
 static int gpu_status, mode_status, gpu_writes;
@@ -116,6 +118,17 @@ int main(void)
         assert(platform_profile_victus_s_get_ec(&profile) == 0 && (int)profile == p);
     }
     assert(mode == 0x31 && ctgp && ppab && gpu_writes == 3);
+    /* A chosen GPU level outlives profile changes and does not disguise them. */
+    for (gpu_power_choice = HP_GPU_POWER_BASE; gpu_power_choice <= HP_GPU_POWER_MAX; gpu_power_choice++) {
+        for (int p = PLATFORM_PROFILE_LOW_POWER; p <= PLATFORM_PROFILE_PERFORMANCE; p++) {
+            if (p == PLATFORM_PROFILE_COOL) continue;
+            assert(platform_profile_victus_s_set_ec(p) == 0);
+            active_platform_profile = p;
+            assert(platform_profile_victus_s_get_ec(&profile) == 0 && (int)profile == p);
+            assert(ctgp == (gpu_power_choice == HP_GPU_POWER_MAX) && ppab == (gpu_power_choice != HP_GPU_POWER_BASE));
+        }
+    }
+    gpu_power_choice = HP_GPU_POWER_AUTO;
     /* The GPU is off: every profile still works, and one can be read. */
     for (gpu_status = -EINVAL; gpu_status <= 3; gpu_status += 3 + EINVAL) {
         assert(platform_profile_victus_s_set_ec(PLATFORM_PROFILE_BALANCED) == 0 && mode == 0x30);
@@ -135,6 +148,7 @@ fn profiles_work_while_the_gpu_is_switched_off() {
     run_c(&[
         PROFILE_MOCKS,
         &extract_function(&source, "platform_profile_victus_s_get_ec"),
+        &extract_function(&source, "hp_wmi_write_gpu_power"),
         &extract_function(&source, "hp_wmi_set_gpu_power"),
         &extract_function(&source, "platform_profile_victus_s_set_ec"),
         PROFILE_TEST,

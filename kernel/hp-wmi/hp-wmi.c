@@ -832,6 +832,22 @@ static struct platform_device *hp_wmi_platform_dev;
 static struct device *platform_profile_device;
 static struct notifier_block platform_power_source_nb;
 static enum platform_profile_option active_platform_profile;
+
+enum hp_gpu_power {
+	HP_GPU_POWER_AUTO,
+	HP_GPU_POWER_BASE,
+	HP_GPU_POWER_BOOST,
+	HP_GPU_POWER_MAX,
+};
+
+/* What user space chose. Changed under active_platform_profile_lock. */
+static enum hp_gpu_power gpu_power_choice = HP_GPU_POWER_AUTO;
+
+static bool hp_wmi_has_gpu_power(void);
+static int hp_wmi_write_gpu_power(enum platform_profile_option profile);
+static int victus_s_gpu_thermal_profile_get(bool *ctgp_enable,
+					    bool *ppab_enable, u8 *dstate,
+					    u8 *gpu_slowdown_temp);
 static bool active_platform_profile_valid;
 static bool platform_profile_support;
 static bool zero_insize_support;
@@ -1704,6 +1720,58 @@ static ssize_t gpu_mux_supported_names_show(struct device *dev,
 	return len + sysfs_emit_at(buf, len, "\n");
 }
 
+/*
+ * gpu_power: how much power the discrete GPU may draw. "auto" goes with the
+ * platform profile. "base" is the plain limit, "boost" adds what the CPU leaves
+ * unused (PPAB), and "max" also raises the limit itself (cTGP). Reading fails
+ * where the firmware has no such control, or cannot reach the GPU.
+ */
+static const char * const gpu_power_names[] = {
+	[HP_GPU_POWER_AUTO]	= "auto",
+	[HP_GPU_POWER_BASE]	= "base",
+	[HP_GPU_POWER_BOOST]	= "boost",
+	[HP_GPU_POWER_MAX]	= "max",
+};
+
+static ssize_t gpu_power_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	u8 dstate, slowdown_temp;
+	bool ctgp, ppab;
+
+	if (!hp_wmi_has_gpu_power() ||
+	    victus_s_gpu_thermal_profile_get(&ctgp, &ppab, &dstate,
+					     &slowdown_temp))
+		return -EOPNOTSUPP;
+
+	return sysfs_emit(buf, "%s\n", gpu_power_names[gpu_power_choice]);
+}
+
+static ssize_t gpu_power_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	enum hp_gpu_power previous;
+	int choice, err;
+
+	if (!hp_wmi_has_gpu_power())
+		return -EOPNOTSUPP;
+	choice = sysfs_match_string(gpu_power_names, buf);
+	if (choice < 0)
+		return choice;
+
+	guard(mutex)(&active_platform_profile_lock);
+	previous = gpu_power_choice;
+	gpu_power_choice = choice;
+	err = hp_wmi_write_gpu_power(active_platform_profile);
+	if (err) {
+		gpu_power_choice = previous;
+		return err < 0 ? err : -EOPNOTSUPP;
+	}
+
+	return count;
+}
+
 static DEVICE_ATTR_RO(display);
 static DEVICE_ATTR_RO(hddtemp);
 static DEVICE_ATTR_RW(als);
@@ -1712,6 +1780,7 @@ static DEVICE_ATTR_RO(tablet);
 static DEVICE_ATTR_RW(postcode);
 static DEVICE_ATTR_RW(gpu_mux_mode);
 static DEVICE_ATTR_RO(gpu_mux_supported_names);
+static DEVICE_ATTR_RW(gpu_power);
 
 static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_display.attr,
@@ -1722,6 +1791,7 @@ static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_postcode.attr,
 	&dev_attr_gpu_mux_mode.attr,
 	&dev_attr_gpu_mux_supported_names.attr,
+	&dev_attr_gpu_power.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(hp_wmi);
@@ -2481,19 +2551,39 @@ static int victus_s_gpu_thermal_profile_set(bool ctgp_enable,
 	return ret;
 }
 
-/*
- * Give the GPU the power that goes with a profile. The profile itself is set at
- * this point. These commands fail while the GPU is switched off (8D2F in
- * integrated mode), which must not undo that.
- */
-static void hp_wmi_set_gpu_power(enum platform_profile_option profile)
+/* Boards where the profiles already set the GPU power. */
+static bool hp_wmi_has_gpu_power(void)
+{
+	if (is_victus_s_thermal_profile())
+		return active_board_params &&
+		       !active_board_params->firmware_gpu_power;
+
+	return is_omen_gpu_power_board();
+}
+
+/* Give the GPU the power user space chose, or else that of the profile. */
+static int hp_wmi_write_gpu_power(enum platform_profile_option profile)
 {
 	bool ctgp = profile == PLATFORM_PROFILE_PERFORMANCE;
 	bool ppab = ctgp || profile == PLATFORM_PROFILE_BALANCED;
-	int err;
+
+	if (gpu_power_choice != HP_GPU_POWER_AUTO) {
+		ctgp = gpu_power_choice == HP_GPU_POWER_MAX;
+		ppab = gpu_power_choice != HP_GPU_POWER_BASE;
+	}
 
 	/* Test shows dstate 1 = 100%, 2 = 50%, 3 = 25%, 4 = 12.5% */
-	err = victus_s_gpu_thermal_profile_set(ctgp, ppab, 1);
+	return victus_s_gpu_thermal_profile_set(ctgp, ppab, 1);
+}
+
+/*
+ * The profile itself is set at this point. These commands fail while the GPU is
+ * switched off (8D2F in integrated mode), which must not undo that.
+ */
+static void hp_wmi_set_gpu_power(enum platform_profile_option profile)
+{
+	int err = hp_wmi_write_gpu_power(profile);
+
 	if (err < 0)
 		pr_warn_once("GPU power not set for profile %d: %d\n", profile, err);
 }
@@ -2614,8 +2704,15 @@ static int platform_profile_victus_s_get_ec(enum platform_profile_option *profil
 		 * PLATFORM_PROFILE_BALANCED share the same thermal profile
 		 * parameter value, hence to differentiate between them, we
 		 * query the GPU CTGP and PPAB states and compare based off of
-		 * that. The query fails while the GPU is switched off.
+		 * that. The query fails while the GPU is switched off, and says
+		 * nothing about the profile when user space chose the state.
 		 */
+		if (gpu_power_choice != HP_GPU_POWER_AUTO) {
+			*profile = active_platform_profile == PLATFORM_PROFILE_LOW_POWER ?
+				   PLATFORM_PROFILE_LOW_POWER :
+				   PLATFORM_PROFILE_BALANCED;
+			return 0;
+		}
 		ret = victus_s_gpu_thermal_profile_get(&current_ctgp_state,
 						       &current_ppab_state,
 						       &current_dstate,

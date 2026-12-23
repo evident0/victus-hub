@@ -23,6 +23,8 @@ pub struct DaemonState {
     pub profile_before_battery: Option<i32>,
     pub initialized: bool,
     pub disable_nvidia_queries: bool,
+    /// Index into `GPU_POWER_LEVELS`.
+    pub gpu_power: i32,
 }
 
 impl Default for DaemonState {
@@ -37,6 +39,7 @@ impl Default for DaemonState {
             profile_before_battery: None,
             initialized: false,
             disable_nvidia_queries: false,
+            gpu_power: 0,
         }
     }
 }
@@ -89,6 +92,7 @@ pub fn state_to_value(state: &DaemonState) -> Value {
         "profile_before_battery": state.profile_before_battery,
         "initialized": state.initialized,
         "disable_nvidia_queries": state.disable_nvidia_queries,
+        "gpu_power": state.gpu_power,
         "cpu_frequency": state.cpu_frequency.map(|(min, max)| json!({"min": min, "max": max})),
     })
 }
@@ -114,6 +118,7 @@ pub fn state_from_value(raw: &Value) -> DaemonState {
         profile_before_battery: before,
         initialized,
         disable_nvidia_queries: raw.get("disable_nvidia_queries").and_then(Value::as_bool).unwrap_or(false),
+        gpu_power: raw.get("gpu_power").and_then(Value::as_i64).filter(|level| (0..4).contains(level)).unwrap_or(0) as i32,
     }
 }
 

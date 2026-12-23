@@ -53,6 +53,8 @@ pub struct Power {
     pub freq_max: Slider,
     pub freq_note: Label,
     pub freq_apply: Button,
+    pub gpu_wrap: Box,
+    pub gpu_buttons: Vec<Button>,
     pub uv_wrap: Box,
     pub uv_core: Slider,
     pub uv_cache: Slider,
@@ -250,7 +252,7 @@ pub fn build(model: &crate::Model) -> Built {
     stack.set_hexpand(true);
     stack.set_vexpand(true);
     let (home_page, home) = home(model);
-    let (power_page, power) = power(model.host.intel);
+    let (power_page, power) = power(&model.host);
     let (fans_page, fans) = fans(&model.host.fan_modes);
     let (keyboard_page, keyboard) = keyboard(model.zones, model.host.keyboard_white);
     let (sensors_page, sensors) = sensors();
@@ -442,7 +444,8 @@ fn light_jump() -> (Button, Label, DrawingArea) {
     (button, sub, mini)
 }
 
-fn power(intel: bool) -> (Box, Power) {
+fn power(host: &crate::HostView) -> (Box, Power) {
+    let intel = host.intel;
     let page = column();
     let (head_row, _, head_status) = head("Power");
     head_status.set_max_width_chars(54);
@@ -508,6 +511,25 @@ fn power(intel: bool) -> (Box, Power) {
     freq_wrap.append(&freq_sliders);
     freq_wrap.append(&freq_note);
     page.append(&freq_wrap);
+    let (gpu_row, gpu_buttons) = widgets::compact_segment(&["Auto", "Base", "Boost", "Max"]);
+    for (button, tip) in gpu_buttons.iter().zip([
+        "Goes with the profile: Base in Eco, Boost in Balanced, Max in Performance",
+        "The GPU's plain power limit",
+        "Adds power the CPU leaves unused (Dynamic Boost)",
+        "Raises the limit itself as well (cTGP)",
+    ]) {
+        button.set_tooltip_text(Some(tip));
+    }
+    let gpu_title = Label::new(Some("GPU power"));
+    gpu_title.add_css_class("row-title");
+    gpu_title.set_halign(Align::Start);
+    let gpu_wrap = Box::new(Orientation::Vertical, 8);
+    gpu_wrap.set_margin_top(16);
+    gpu_wrap.append(&widgets::hairline());
+    gpu_wrap.append(&gpu_title);
+    gpu_wrap.append(&gpu_row);
+    gpu_wrap.set_visible(host.gpu_power);
+    page.append(&gpu_wrap);
     let uv_core = slider("Core offset", -250.0, 0.0, 1.0);
     let uv_cache = slider("Cache offset", -250.0, 0.0, 1.0);
     let uv_apply = accent("Apply undervolt");
@@ -530,7 +552,7 @@ fn power(intel: bool) -> (Box, Power) {
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
     page.append(&spacer);
-    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
+    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, gpu_wrap, gpu_buttons, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
     (page, power)
 }
 

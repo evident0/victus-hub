@@ -108,6 +108,10 @@ pub fn validate_undervolt(core_mv: i32, cache_mv: i32) -> Result<(), super::HubE
     Ok(())
 }
 
+/// What the discrete GPU may draw, as the driver names it: with the profile, the
+/// plain limit, with Dynamic Boost, or with a raised limit as well.
+pub const GPU_POWER_LEVELS: [&str; 4] = ["auto", "base", "boost", "max"];
+
 /// Offsets beyond this are first tried for a while, in millivolts.
 pub const UNDERVOLT_TRIAL_BELOW_MV: i32 = -50;
 pub const UNDERVOLT_TRIAL_SECONDS: u64 = 60;

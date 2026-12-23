@@ -4,7 +4,7 @@ use std::time::Instant;
 use victus_core::{
     config_from_value, format_sensors_response, format_status, lighting_from_value, match_request, parse_ints,
     parse_json_object, power_from_value, unknown_sensor_keys, validate_frequency, validate_intel_power,
-    validate_ryzenadj, validate_shortcut, validate_undervolt, HubError, HubResult, SensorSnapshot,
+    validate_ryzenadj, validate_shortcut, validate_undervolt, HubError, HubResult, SensorSnapshot, GPU_POWER_LEVELS,
 };
 
 use crate::auth::Peer;
@@ -43,6 +43,11 @@ fn handle<P: Platform>(runtime: &mut Runtime<P>, peer: &Peer, prefix: &str, body
         "gpu-mux-mode\t" => {
             let mode = one_int(body, "gpu-mux-mode")?;
             Ok(ok(&runtime.platform.gpu_mux(mode)?))
+        }
+        "gpu-power\t" => {
+            let level = one_int(body, "gpu-power")?;
+            if !(0..GPU_POWER_LEVELS.len() as i32).contains(&level) { return Err(HubError::new("GPU power level must be 0 to 3")); }
+            Ok(ok(&runtime.set_gpu_power(level)?))
         }
         "fan-auto" => Ok(ok(&runtime.platform.pwm_enable(2)?)),
         "fan-max" => Ok(ok(&runtime.platform.pwm_max()?)),

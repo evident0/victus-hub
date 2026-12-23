@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use victus_core::{HubError, HubResult};
+use victus_core::{HubError, HubResult, GPU_POWER_LEVELS};
 
 pub fn read_text(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty())
@@ -185,6 +185,19 @@ pub fn write_gpu_mux(platform: &Path, mode: i32) -> HubResult<String> {
     write_sysfs(&path, &mode.to_string())
 }
 
+/// The chosen GPU power level, as an index into `GPU_POWER_LEVELS`. `None` where
+/// the driver or the firmware does not offer it.
+pub fn read_gpu_power(platform: &Path) -> Option<i32> {
+    let name = read_text(&platform.join("gpu_power"))?;
+    GPU_POWER_LEVELS.iter().position(|level| *level == name).map(|index| index as i32)
+}
+
+pub fn write_gpu_power(platform: &Path, level: i32) -> HubResult<String> {
+    let name = usize::try_from(level).ok().and_then(|level| GPU_POWER_LEVELS.get(level))
+        .ok_or_else(|| HubError::new("GPU power level out of range"))?;
+    write_sysfs(&platform.join("gpu_power"), name)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HardwareCapabilities {
     pub fan_modes: Vec<String>,
@@ -192,6 +205,7 @@ pub struct HardwareCapabilities {
     /// The keyboard backlight is white: on and off, with no colours.
     pub keyboard_white: bool,
     pub gpu_mux: Option<GpuMuxState>,
+    pub gpu_power: bool,
 }
 
 impl HardwareCapabilities {
@@ -208,6 +222,7 @@ impl HardwareCapabilities {
                 })).collect::<Vec<_>>(),
                 "current_index": mux.current_index,
             })),
+            "gpu_power": self.gpu_power,
         })
     }
 }
@@ -233,6 +248,7 @@ pub fn detect_capabilities(hwmon_class: &Path, leds: &Path, mux_platform: &Path)
         keyboard_lighting: keyboard_lighting_supported(leds) || white,
         keyboard_white: white,
         gpu_mux: read_gpu_mux(mux_platform),
+        gpu_power: read_gpu_power(mux_platform).is_some(),
     }
 }
 

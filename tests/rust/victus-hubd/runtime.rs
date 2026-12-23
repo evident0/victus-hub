@@ -417,3 +417,28 @@ fn a_large_undervolt_is_taken_back_unless_it_is_kept() {
     assert_eq!(written, ["undervolt -95 0", "undervolt -95 0"]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_chosen_gpu_power_is_sent_again_when_the_firmware_may_have_dropped_it() {
+    let dir = offline_scratch("gpu-power");
+    let mut runtime = runtime(&dir);
+    let sent = |runtime: &mut Runtime<FakePlatform>| std::mem::take(&mut runtime.platform.log).iter().filter(|line| line.starts_with("gpu-power")).count();
+    let peer = crate::auth::Peer { uid: 0, pid: 1, authorized: true };
+    // Left on Auto, the driver follows the profile without any help.
+    runtime.refresh_host(true);
+    runtime.prepare_sleep();
+    runtime.resume();
+    assert_eq!(sent(&mut runtime), 0);
+    assert!(crate::dispatch::dispatch(&mut runtime, &peer, "gpu-power\t4").starts_with("ERR"));
+    assert!(crate::dispatch::dispatch(&mut runtime, &peer, "gpu-power\t3").starts_with("OK"));
+    assert_eq!(victus_core::load_state(&dir.join("state.json")).gpu_power, 3);
+    assert_eq!(sent(&mut runtime), 1);
+    runtime.prepare_sleep();
+    runtime.resume();
+    assert_eq!(sent(&mut runtime), 1);
+    runtime.platform.ac = Some(false);
+    runtime.refresh_host(false);
+    runtime.refresh_host(false);
+    assert_eq!(sent(&mut runtime), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

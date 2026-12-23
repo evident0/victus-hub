@@ -106,6 +106,8 @@ pub struct HostView {
     pub mux_index: i32,
     pub product: String,
     pub gpu_name: String,
+    /// The firmware lets the GPU's power be chosen.
+    pub gpu_power: bool,
     pub undervolt: (i32, i32),
 }
 
@@ -127,6 +129,7 @@ impl Default for HostView {
             mux_index: -1,
             product: String::new(),
             gpu_name: String::new(),
+            gpu_power: false,
             undervolt: (0, 0),
         }
     }

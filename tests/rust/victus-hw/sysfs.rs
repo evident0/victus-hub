@@ -164,3 +164,16 @@ fn a_display_counts_as_lit_only_when_connected_and_on() {
     assert_eq!(display_lit(&root), Some(true));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn gpu_power_is_offered_only_where_the_driver_answers() {
+    let root = offline_scratch("gpu-power");
+    assert_eq!(read_gpu_power(&root), None);
+    std::fs::write(root.join("gpu_power"), "auto\n").unwrap();
+    assert_eq!(read_gpu_power(&root), Some(0));
+    write_gpu_power(&root, 2).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("gpu_power")).unwrap(), "boost");
+    assert!(write_gpu_power(&root, 4).is_err() && write_gpu_power(&root, -1).is_err());
+    assert_eq!(read_gpu_power(&root), Some(2));
+    let _ = std::fs::remove_dir_all(root);
+}

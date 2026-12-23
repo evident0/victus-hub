@@ -34,6 +34,9 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
 - **Power limits** — set Sustained (sPPT), Fast (fPPT), and Slow limits,
   plus Tctl temperature, through `ryzenadj` for AMD CPUs. Intel CPUs show
   PL1 (long-term) and PL2 (short-term) limits using Linux RAPL.
+- **GPU power** — Base, Boost (NVIDIA Dynamic Boost), Max (Dynamic Boost and
+  a raised limit), or Auto to go with the power mode. Shown where the
+  firmware has these controls.
 - **Intel undervolt** — core and cache voltage offsets below the frequency
   controls, from -250 to 0 mV. Requires the `msr` kernel module
   (`sudo modprobe msr`) and unlocked firmware voltage control. Apply errors

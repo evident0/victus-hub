@@ -285,6 +285,8 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         model.host.gpu_name = "NVIDIA GeForce RTX 4060".into();
         model.host.mux = vec![crate::MuxChoice { label: "Hybrid".into(), index: 0 }, crate::MuxChoice { label: "Discrete".into(), index: 1 }];
         model.host.mux_index = 0;
+        model.host.gpu_power = !intel;
+        model.state.gpu_power = 2;
         model.state.lighting.enabled = true;
         model.state.power.enabled = true;
         let model = Rc::new(RefCell::new(model));
@@ -295,6 +297,10 @@ fn verify_hardware_variants(app: &libadwaita::Application) {
         assert_eq!(session.built.power.stapm.row.is_visible(), !intel);
         assert_eq!(session.built.power.tctl.row.is_visible(), !intel);
         assert_eq!(session.built.power.uv_wrap.is_visible(), intel);
+        assert_eq!(session.built.power.gpu_wrap.is_visible(), !intel);
+        assert!(session.built.power.gpu_buttons[2].has_css_class("on"));
+        session.built.power.gpu_buttons[3].emit_clicked();
+        assert_eq!(model.borrow().state.gpu_power, 3);
         assert_eq!(session.built.keyboard.zone_row.is_visible(), zones > 1);
         assert_eq!(session.built.home.gpu_name.text(), "RTX 4060");
         assert_eq!(session.built.home.footer_left.text(), "HP Victus");

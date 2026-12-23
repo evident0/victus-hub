@@ -276,6 +276,7 @@ pub fn match_request(request: &str) -> Option<(&'static str, &str)> {
     const TABLE: &[&str] = &[
         "cpu-power",
         "gpu-mux-mode\t",
+        "gpu-power\t",
         "fan-config\t",
         "initialize-state\t",
         "fan-auto",

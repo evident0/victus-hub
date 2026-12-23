@@ -6,7 +6,7 @@ use gtk4::prelude::*;
 use victus_core::{FanMode, CURVE_RESPONSE_AGGRESSIVE, CURVE_RESPONSE_SMOOTH};
 
 use super::actions::{
-    apply_fan_mode, apply_frequency, apply_power, apply_undervolt, confirm_mux, refresh_power_actions,
+    apply_fan_mode, apply_frequency, apply_power, apply_undervolt, commit, confirm_mux, refresh_power_actions,
     select_profile, show_page,
 };
 use super::curve::{
@@ -118,6 +118,12 @@ fn wire_power(session: &Rc<Session>) {
     on_click(session, &session.built.power.apply, apply_power);
     on_click(session, &session.built.power.freq_apply, apply_frequency);
     on_click(session, &session.built.power.uv_apply, apply_undervolt);
+    for (level, button) in (0..).zip(&session.built.power.gpu_buttons) {
+        on_click(session, button, move |session| {
+            if commit(session, &format!("gpu-power\t{level}")) { session.model.borrow_mut().state.gpu_power = level; }
+            refresh_view(session);
+        });
+    }
 }
 
 fn bind_power_label(session: &Rc<Session>, slider: &widgets::Slider, unit: &'static str) {

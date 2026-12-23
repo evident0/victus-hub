@@ -454,6 +454,9 @@ impl Platform for SysPlatform {
     fn gpu_mux(&mut self, mode: i32) -> HubResult<String> {
         write_gpu_mux(&self.mux, mode)
     }
+    fn gpu_power(&mut self, level: i32) -> HubResult<String> {
+        victus_hw::write_gpu_power(&self.mux, level)
+    }
     fn capabilities(&self) -> Value {
         let mut value = detect_capabilities(&self.hwmon_class, &self.leds, &self.mux).to_value();
         if let Some((_, keys)) = self.per_key() {

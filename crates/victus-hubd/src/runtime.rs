@@ -272,6 +272,23 @@ impl<P: Platform> Runtime<P> {
         "disable-nvidia-queries".into()
     }
 
+    pub fn set_gpu_power(&mut self, level: i32) -> HubResult<String> {
+        let message = self.platform.gpu_power(level)?;
+        self.state.gpu_power = level;
+        self.persist();
+        Ok(message)
+    }
+
+    /// Send the firmware the user's power choices again. It may drop them when
+    /// the laptop wakes or the charger is connected or removed. Nothing is sent
+    /// for choices left alone.
+    fn restore_firmware_power(&mut self) {
+        if self.state.gpu_power != 0
+            && let Err(error) = self.platform.gpu_power(self.state.gpu_power) {
+            log::error!("gpu power restore failed: {error}");
+        }
+    }
+
     pub fn set_profile(&mut self, index: i32) -> HubResult<String> {
         let index = clamp_profile(index);
         if let Some(sender) = &self.profile_tx {
@@ -356,6 +373,7 @@ impl<P: Platform> Runtime<P> {
                 log::error!("resume: cpu frequency restore failed: {error}");
             }
         }
+        self.restore_firmware_power();
         // Firmware may set the voltage back to stock while asleep. Offsets that
         // were still on trial are not brought back.
         if self.undervolt_trial.take().is_some() || self.undervolt != (0, 0) {
@@ -454,6 +472,7 @@ impl<P: Platform> Runtime<P> {
         }
         let previous = self.on_battery;
         self.on_battery = Some(on_battery);
+        self.restore_firmware_power();
         if !self.state.battery_power_save {
             return;
         }
