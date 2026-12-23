@@ -830,6 +830,11 @@ struct hp_wmi_hwmon_priv {
 	const struct hp_wmi_fan_profile_params *fan_profile;
 	bool fan_control_available;
 	bool auto_restore_pending;
+	/* Max mode: the 0x27 flag is being watched, and is known to do nothing */
+	bool max_watch;
+	bool max_ignored;
+	u8 max_misses;
+	int max_start_rpm;
 	u8 min_rpm;
 	u8 max_rpm;
 	u8 mode;
@@ -860,6 +865,8 @@ struct victus_s_fan_table {
  */
 #define KEEP_ALIVE_DELAY_SECS     90
 #define KEEP_ALIVE_RETRY_DELAY_SECS 5
+/* Time the fans get to answer the max flag before it is judged */
+#define MAX_FAN_CHECK_DELAY_SECS 15
 #define VICTUS_S_FALLBACK_MAX_RPM_FW 60
 
 /* Only enable unverified manual fan commands when explicitly requested. */
@@ -1192,6 +1199,18 @@ static int hp_wmi_fan_speed_set(struct hp_wmi_hwmon_priv *priv)
 	ret = hp_wmi_fan_speed_max_set(0);
 	if (ret < 0)
 		return ret;
+	ret = hp_wmi_perform_query(HPWMI_VICTUS_S_FAN_SPEED_SET_QUERY, HPWMI_GM,
+				   &fan_speed, sizeof(fan_speed), 0);
+
+	return ret < 0 ? ret : ret ? -EINVAL : 0;
+}
+
+/* Ask for the top fan level directly, without clearing the max flag. */
+static int hp_wmi_fan_level_max_set(struct hp_wmi_hwmon_priv *priv)
+{
+	u8 fan_speed[2] = { priv->max_rpm, priv->max_rpm };
+	int ret;
+
 	ret = hp_wmi_perform_query(HPWMI_VICTUS_S_FAN_SPEED_SET_QUERY, HPWMI_GM,
 				   &fan_speed, sizeof(fan_speed), 0);
 
@@ -2979,6 +2998,43 @@ static struct platform_driver hp_wmi_driver __refdata = {
 	.remove = __exit_p(hp_wmi_bios_remove),
 };
 
+static int hp_wmi_fastest_fan(struct hp_wmi_hwmon_priv *priv)
+{
+	return max(hp_wmi_get_active_fan_speed(priv, CPU_FAN),
+		   hp_wmi_get_active_fan_speed(priv, GPU_FAN));
+}
+
+/*
+ * Some firmware (88F9, 8A26) accepts the max flag and does nothing. Note where
+ * the fans are when max is first asked for, so the next check can tell.
+ */
+static void hp_wmi_max_fan_watch(struct hp_wmi_hwmon_priv *priv)
+{
+	if (priv->max_ignored || !hp_wmi_fan_control_supported(priv))
+		return;
+	priv->max_start_rpm = hp_wmi_fastest_fan(priv);
+	/* Stopped or unreadable fans cannot show whether the flag works. */
+	priv->max_watch = priv->max_start_rpm > 0;
+	priv->max_misses = 0;
+}
+
+static void hp_wmi_max_fan_check(struct hp_wmi_hwmon_priv *priv)
+{
+	int rpm = hp_wmi_fastest_fan(priv);
+
+	if (rpm <= 0 || rpm >= priv->max_start_rpm + 300 ||
+	    rpm / 100 + 5 >= priv->max_rpm) {
+		priv->max_watch = false;
+		return;
+	}
+	/* Judge only after the flag was sent twice and moved nothing. */
+	if (++priv->max_misses < 2)
+		return;
+	priv->max_watch = false;
+	priv->max_ignored = true;
+	pr_info("firmware ignores the max fan flag, using the top fan level\n");
+}
+
 static int hp_wmi_apply_fan_settings(struct hp_wmi_hwmon_priv *priv)
 {
 	int ret;
@@ -2993,8 +3049,15 @@ static int hp_wmi_apply_fan_settings(struct hp_wmi_hwmon_priv *priv)
 		ret = hp_wmi_fan_speed_max_set(1);
 		if (ret < 0)
 			return ret;
+		if (priv->max_ignored) {
+			ret = hp_wmi_fan_level_max_set(priv);
+			if (ret < 0)
+				return ret;
+		}
 		mod_delayed_work(system_dfl_wq, &priv->keep_alive_dwork,
-				 secs_to_jiffies(KEEP_ALIVE_DELAY_SECS));
+				 secs_to_jiffies(priv->max_watch ?
+						 MAX_FAN_CHECK_DELAY_SECS :
+						 KEEP_ALIVE_DELAY_SECS));
 		return 0;
 	case PWM_MODE_MANUAL:
 		if (!hp_wmi_fan_control_supported(priv))
@@ -3151,6 +3214,8 @@ static int hp_wmi_hwmon_write(struct device *dev, enum hwmon_sensor_types type,
 		}
 		switch (val) {
 		case PWM_MODE_MAX:
+			if (priv->mode != PWM_MODE_MAX)
+				hp_wmi_max_fan_watch(priv);
 			return hp_wmi_commit_fan_settings(priv, PWM_MODE_MAX,
 							priv->cpu_pwm, priv->gpu_pwm);
 		case PWM_MODE_MANUAL:
@@ -3223,6 +3288,8 @@ static void hp_wmi_hwmon_keep_alive_handler(struct work_struct *work)
 	}
 	if (priv->mode == PWM_MODE_AUTO)
 		return;
+	if (priv->mode == PWM_MODE_MAX && priv->max_watch)
+		hp_wmi_max_fan_check(priv);
 	/*
 	 * Re-apply the current hwmon context settings.
 	 * NOTE: hp_wmi_apply_fan_settings will handle the re-scheduling.

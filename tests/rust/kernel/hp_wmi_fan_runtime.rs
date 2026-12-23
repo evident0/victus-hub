@@ -210,6 +210,9 @@ struct device { void *data; };
 #define HPWMI_GM 0
 #define KEEP_ALIVE_DELAY_SECS 90
 #define KEEP_ALIVE_RETRY_DELAY_SECS 5
+#define MAX_FAN_CHECK_DELAY_SECS 15
+#define max(x, y) ((x) > (y) ? (x) : (y))
+#define pr_info(...) ((void)0)
 #define secs_to_jiffies(x) (x)
 #define system_dfl_wq NULL
 #define pr_warn_ratelimited(...) ((void)0)
@@ -247,7 +250,7 @@ static int hp_wmi_perform_query(int query, int cmd, void *buffer, int in, int ou
     return fan_status;
 }
 static void mod_delayed_work(void *wq, struct delayed_work *work, int delay)
-{ (void)wq; (void)work; assert(delay == 90 || delay == 5); last_delay = delay; queued++; }
+{ (void)wq; (void)work; assert(delay == 90 || delay == 5 || delay == 15); last_delay = delay; queued++; }
 static void cancel_delayed_work(struct delayed_work *work)
 { (void)work; cancelled++; }
 static bool is_omen_thermal_profile(void) { return profile_kind == 1; }
@@ -410,6 +413,46 @@ int main(void)
     assert(hp_wmi_fan_speed_set(&priv) == 0 && last_fans[0] == 30);
     priv.min_rpm = 0;
     assert(hp_wmi_fan_speed_set(&priv) == 0 && last_fans[0] == 0);
+
+    /* Working max flag: one check, then the normal keep-alive, no level write. */
+    struct work_struct *work = &priv.keep_alive_dwork.work;
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 2) == 0);
+    rpm[0] = 2300; rpm[1] = 2200; before = writes;
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 0) == 0);
+    assert(priv.max_watch && last_delay == 15);
+    rpm[0] = 3000;
+    hp_wmi_hwmon_keep_alive_handler(work);
+    assert(!priv.max_watch && !priv.max_ignored && last_delay == 90 && writes == before);
+
+    /* Fans already near the top prove nothing against the flag. */
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 2) == 0);
+    rpm[0] = 5600;
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 0) == 0);
+    hp_wmi_hwmon_keep_alive_handler(work);
+    assert(!priv.max_watch && !priv.max_ignored && writes == before);
+
+    /* Stopped or unreadable fans are not watched at all. */
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 2) == 0);
+    rpm[0] = rpm[1] = 0;
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 0) == 0);
+    assert(!priv.max_watch && last_delay == 90);
+
+    /* Ignored flag: two unmoved checks, then the top level goes out as well. */
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 2) == 0);
+    rpm[0] = 2300; rpm[1] = 2200;
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 0) == 0);
+    hp_wmi_hwmon_keep_alive_handler(work);
+    assert(priv.max_watch && !priv.max_ignored && writes == before && last_delay == 15);
+    hp_wmi_hwmon_keep_alive_handler(work);
+    assert(priv.max_ignored && !priv.max_watch && last_delay == 90);
+    assert(writes == before + 1 && last_fans[0] == 60 && last_fans[1] == 60);
+
+    /* Remembered: the next Max asks for the level at once, and AUTO still releases it. */
+    int resets = profile_calls;
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 2) == 0);
+    assert(profile_calls == resets + 1 && writes == before + 1);
+    assert(hp_wmi_hwmon_write(&dev, hwmon_pwm, hwmon_pwm_enable, 0, 0) == 0);
+    assert(writes == before + 2 && last_delay == 90);
     return 0;
 }
 "#;
@@ -689,7 +732,7 @@ int main(void)
 fn test_mode_transitions_and_keep_alive() {
     let driver = driver_source();
     let declarations = joined(&driver, &["thermal_profile_params", "hp_wmi_fan_profile_params", "hp_wmi_hwmon_priv"], "st");
-    let functions = joined(&driver, &["rpm_to_pwm", "pwm_to_rpm", "hp_wmi_fan_control_supported", "hp_wmi_get_active_fan_speed", "hp_wmi_fan_speed_max_set", "hp_wmi_fan_speed_set", "hp_wmi_restore_auto_fans", "hp_wmi_apply_fan_settings", "hp_wmi_commit_fan_settings", "hp_wmi_hwmon_write", "hp_wmi_hwmon_keep_alive_handler"], "fn");
+    let functions = joined(&driver, &["rpm_to_pwm", "pwm_to_rpm", "hp_wmi_fan_control_supported", "hp_wmi_get_active_fan_speed", "hp_wmi_fan_speed_max_set", "hp_wmi_fan_speed_set", "hp_wmi_fan_level_max_set", "hp_wmi_restore_auto_fans", "hp_wmi_fastest_fan", "hp_wmi_max_fan_watch", "hp_wmi_max_fan_check", "hp_wmi_apply_fan_settings", "hp_wmi_commit_fan_settings", "hp_wmi_hwmon_write", "hp_wmi_hwmon_keep_alive_handler"], "fn");
     let mut source = String::new();
     source.push_str(PIECE_0);
     source.push_str(&declarations);
