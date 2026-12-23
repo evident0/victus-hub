@@ -2572,20 +2572,16 @@ static int platform_profile_victus_s_get_ec(enum platform_profile_option *profil
 		 * PLATFORM_PROFILE_BALANCED share the same thermal profile
 		 * parameter value, hence to differentiate between them, we
 		 * query the GPU CTGP and PPAB states and compare based off of
-		 * that.
+		 * that. The query fails while the GPU is switched off.
 		 */
 		ret = victus_s_gpu_thermal_profile_get(&current_ctgp_state,
 						       &current_ppab_state,
 						       &current_dstate,
 						       &current_gpu_slowdown_temp);
-		if (ret < 0)
-			return ret;
-		if (current_ctgp_state == 0 && current_ppab_state == 0)
+		if (!ret && !current_ctgp_state && !current_ppab_state)
 			*profile = PLATFORM_PROFILE_LOW_POWER;
-		else if (current_ctgp_state == 0 && current_ppab_state == 1)
-			*profile = PLATFORM_PROFILE_BALANCED;
 		else
-			return -EINVAL;
+			*profile = PLATFORM_PROFILE_BALANCED;
 	} else {
 		return -EINVAL;
 	}
@@ -2638,13 +2634,15 @@ static int platform_profile_victus_s_set_ec(enum platform_profile_option profile
 	if (active_board_params->firmware_gpu_power)
 		return 0;
 
+	/*
+	 * The profile is set at this point. The GPU commands fail while the GPU
+	 * is switched off (8D2F in integrated mode), which must not undo that.
+	 */
 	err = victus_s_gpu_thermal_profile_set(gpu_ctgp_enable,
 					       gpu_ppab_enable,
 					       gpu_dstate);
-	if (err < 0) {
-		pr_err("Failed to set GPU profile %d: %d\n", profile, err);
-		return err;
-	}
+	if (err < 0)
+		pr_warn_once("GPU power not set for profile %d: %d\n", profile, err);
 
 	return 0;
 }

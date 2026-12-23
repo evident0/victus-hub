@@ -72,3 +72,70 @@ fn a_power_limit_reset_never_leaves_the_cpu_at_zero_watts() {
         LIMIT_TEST,
     ].join("\n"));
 }
+
+const PROFILE_MOCKS: &str = r#"
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+typedef uint8_t u8;
+enum platform_profile_option {
+    PLATFORM_PROFILE_LOW_POWER, PLATFORM_PROFILE_COOL, PLATFORM_PROFILE_BALANCED, PLATFORM_PROFILE_PERFORMANCE,
+};
+#define HP_EC_OFFSET_UNKNOWN 1
+#define HP_NO_THERMAL_PROFILE_OFFSET 2
+#define pr_err(...) ((void)0)
+#define pr_warn_once(...) ((void)0)
+struct thermal_profile_params { u8 performance, balanced, low_power, ec_tp_offset; };
+static const struct thermal_profile_params victus_s_thermal_params = {1, 0, 0, HP_EC_OFFSET_UNKNOWN};
+static const struct thermal_profile_params omen_v1_thermal_params = {0x31, 0x30, 0x30, 0x59};
+struct hp_wmi_board_params { bool firmware_gpu_power; };
+static const struct hp_wmi_board_params board_params;
+static const struct hp_wmi_board_params *active_board_params = &board_params;
+static enum platform_profile_option active_platform_profile;
+static u8 mode;
+static bool ctgp, ppab;
+static int gpu_status, mode_status, gpu_writes;
+static const struct thermal_profile_params *hp_wmi_thermal_profile(void) { return &omen_v1_thermal_params; }
+static int ec_read(u8 offset, u8 *value) { assert(offset == 0x59); *value = mode; return 0; }
+static int hp_wmi_get_fan_count_userdefine_trigger(void) { return 2; }
+static int omen_thermal_profile_set(int value) { if (!mode_status) mode = value; return mode_status; }
+static int victus_s_gpu_thermal_profile_get(bool *c, bool *p, u8 *dstate, u8 *temp)
+{ if (gpu_status) return gpu_status; *c = ctgp; *p = ppab; *dstate = 1; *temp = 87; return 0; }
+static int victus_s_gpu_thermal_profile_set(bool c, bool p, u8 dstate)
+{ assert(dstate == 1); if (gpu_status) return gpu_status; gpu_writes++; ctgp = c; ppab = p; return 0; }
+"#;
+
+const PROFILE_TEST: &str = r#"
+int main(void)
+{
+    enum platform_profile_option profile;
+    for (int p = PLATFORM_PROFILE_LOW_POWER; p <= PLATFORM_PROFILE_PERFORMANCE; p++) {
+        if (p == PLATFORM_PROFILE_COOL) continue;
+        assert(platform_profile_victus_s_set_ec(p) == 0);
+        assert(platform_profile_victus_s_get_ec(&profile) == 0 && (int)profile == p);
+    }
+    assert(mode == 0x31 && ctgp && ppab && gpu_writes == 3);
+    /* The GPU is off: every profile still works, and one can be read. */
+    for (gpu_status = -EINVAL; gpu_status <= 3; gpu_status += 3 + EINVAL) {
+        assert(platform_profile_victus_s_set_ec(PLATFORM_PROFILE_BALANCED) == 0 && mode == 0x30);
+        assert(platform_profile_victus_s_get_ec(&profile) == 0 && profile == PLATFORM_PROFILE_BALANCED);
+        assert(platform_profile_victus_s_set_ec(PLATFORM_PROFILE_PERFORMANCE) == 0 && mode == 0x31);
+    }
+    /* A refused mode is still an error. */
+    mode_status = -EINVAL;
+    assert(platform_profile_victus_s_set_ec(PLATFORM_PROFILE_BALANCED) == -EINVAL);
+    return 0;
+}
+"#;
+
+#[test]
+fn profiles_work_while_the_gpu_is_switched_off() {
+    let source = driver_source();
+    run_c(&[
+        PROFILE_MOCKS,
+        &extract_function(&source, "platform_profile_victus_s_get_ec"),
+        &extract_function(&source, "platform_profile_victus_s_set_ec"),
+        PROFILE_TEST,
+    ].join("\n"));
+}
