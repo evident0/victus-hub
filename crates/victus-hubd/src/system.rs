@@ -250,6 +250,11 @@ impl Platform for SysPlatform {
     }
     fn keyboard_brightness(&mut self, level: i32) -> HubResult<String> {
         let level = level.clamp(0, 255);
+        // Off in firmware keeps the colours for the backlight key to bring back.
+        let switch = self.kbd_platform.join("backlight_on");
+        if level == 0 && switch.exists() {
+            if let Ok(label) = write_sysfs(&switch, "0") { return Ok(label); }
+        }
         let leds = self.led(None)?;
         let mut label = String::new();
         for led in leds {
@@ -266,6 +271,9 @@ impl Platform for SysPlatform {
     }
     fn keyboard_white(&self) -> bool {
         victus_hw::keyboard_white_only(&self.leds)
+    }
+    fn keyboard_backlight(&self) -> Option<bool> {
+        read_text(&self.kbd_platform.join("backlight_on")).map(|text| text == "1")
     }
     fn manual_fan(&self) -> bool {
         manual_fan_supported(self.hwmon().as_deref())

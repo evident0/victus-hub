@@ -12,6 +12,9 @@ pub trait Platform: Send {
     fn zone_count(&self) -> i32;
     /// The backlight has no colours, only on and off.
     fn keyboard_white(&self) -> bool { false }
+    /// Whether the firmware has the backlight on. The laptop's own backlight
+    /// key changes this without telling anyone. `None` where it cannot be read.
+    fn keyboard_backlight(&self) -> Option<bool> { None }
     fn manual_fan(&self) -> bool;
     fn pwm_percent(&self) -> Option<f64>;
     fn temps(&mut self, disable_nvidia: bool) -> HubResult<(Option<f64>, Option<f64>)>;
@@ -53,6 +56,8 @@ pub struct FakePlatform {
     pub opened_msr: bool,
     pub gpu_asleep: bool,
     pub white: bool,
+    /// The firmware's on/off state, for keyboards that report one.
+    pub backlight: Option<bool>,
 }
 
 impl Default for FakePlatform {
@@ -74,6 +79,7 @@ impl Default for FakePlatform {
             opened_msr: false,
             gpu_asleep: false,
             white: false,
+            backlight: None,
         }
     }
 }
@@ -97,10 +103,12 @@ impl Platform for FakePlatform {
     }
     fn keyboard_brightness(&mut self, level: i32) -> HubResult<String> {
         self.log.push(format!("brightness {level}"));
+        if self.backlight.is_some() { self.backlight = Some(level > 0); }
         Ok("brightness".into())
     }
     fn keyboard_user_brightness(&mut self, level: i32) -> HubResult<String> {
         self.log.push(format!("user-brightness {level}"));
+        if self.backlight.is_some() && level > 0 { self.backlight = Some(true); }
         Ok("user-brightness".into())
     }
     fn zone_count(&self) -> i32 {
@@ -108,6 +116,9 @@ impl Platform for FakePlatform {
     }
     fn keyboard_white(&self) -> bool {
         self.white
+    }
+    fn keyboard_backlight(&self) -> Option<bool> {
+        self.backlight
     }
     fn manual_fan(&self) -> bool {
         self.manual

@@ -155,3 +155,88 @@ fn a_white_backlight_is_only_switched_on_and_off() {
     assert!(runtime.snapshot().lighting.enabled);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+fn run_lighting(runtime: &mut Runtime<FakePlatform>, from: f64, seconds: f64) -> Vec<String> {
+    let mut now = from;
+    while now < from + seconds {
+        runtime.lighting_tick(now);
+        now += 0.05;
+    }
+    std::mem::take(&mut runtime.platform.log)
+}
+
+#[test]
+fn the_backlight_key_wins_over_a_running_effect() {
+    let dir = offline_scratch("backlight-key");
+    let mut runtime = runtime(&dir);
+    runtime.platform.backlight = Some(true);
+    runtime.set_lighting(LightingSettings { effect: "wave".into(), ..LightingSettings::default() });
+    assert!(!run_lighting(&mut runtime, 10.0, 5.0).is_empty());
+    assert!(runtime.snapshot().lighting.enabled);
+
+    // One odd reading is not a key press.
+    runtime.platform.backlight = Some(false);
+    let mut now = 15.0;
+    while runtime.light_key_readings == 0 { runtime.lighting_tick(now); now += 0.05; }
+    runtime.platform.backlight = Some(true);
+    run_lighting(&mut runtime, now, 5.0);
+    assert!(runtime.snapshot().lighting.enabled);
+
+    // Key off: the effect stops and nothing lights the keyboard again.
+    runtime.platform.backlight = Some(false);
+    run_lighting(&mut runtime, 30.0, 4.0);
+    assert!(!runtime.snapshot().lighting.enabled);
+    assert!(!victus_core::load_state(&dir.join("state.json")).lighting.enabled);
+    assert!(!runtime.published.last().expect("published").enabled);
+    assert!(run_lighting(&mut runtime, 40.0, 10.0).is_empty());
+
+    // Key on: the saved effect comes back.
+    runtime.platform.backlight = Some(true);
+    let log = run_lighting(&mut runtime, 60.0, 5.0);
+    assert!(runtime.snapshot().lighting.enabled && log.iter().any(|line| line.starts_with("color")));
+    assert_eq!(runtime.snapshot().lighting.effect, "wave");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_backlight_switched_off_by_key_stays_off_after_sleep() {
+    let dir = offline_scratch("backlight-sleep");
+    let mut runtime = runtime(&dir);
+    runtime.platform.backlight = Some(true);
+    run_lighting(&mut runtime, 10.0, 1.0);
+    runtime.platform.backlight = Some(false);
+    runtime.prepare_sleep();
+    runtime.resume();
+    run_lighting(&mut runtime, 20.0, 5.0);
+    assert!(!runtime.snapshot().lighting.enabled);
+    assert_eq!(runtime.platform.backlight, Some(false));
+
+    // Our own switch-off for sleep is not mistaken for the key.
+    runtime.set_lighting(LightingSettings::default());
+    run_lighting(&mut runtime, 30.0, 5.0);
+    runtime.prepare_sleep();
+    runtime.prepare_sleep();
+    runtime.resume();
+    run_lighting(&mut runtime, 40.0, 5.0);
+    assert!(runtime.snapshot().lighting.enabled);
+    assert_eq!(runtime.platform.backlight, Some(true));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn idle_dimming_is_not_mistaken_for_the_backlight_key() {
+    let dir = offline_scratch("backlight-idle");
+    let mut runtime = runtime(&dir);
+    runtime.platform.backlight = Some(true);
+    runtime.set_lighting(LightingSettings { idle_timeout: 5, ..LightingSettings::default() });
+    runtime.platform.idle = 0.0;
+    run_lighting(&mut runtime, 10.0, 3.0);
+    runtime.platform.idle = 60.0;
+    run_lighting(&mut runtime, 13.0, 10.0);
+    assert_eq!(runtime.platform.backlight, Some(false));
+    assert!(runtime.snapshot().lighting.enabled);
+    runtime.platform.idle = 0.0;
+    run_lighting(&mut runtime, 23.0, 10.0);
+    assert_eq!(runtime.platform.backlight, Some(true));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -40,6 +40,7 @@ Platform device:
 /sys/devices/platform/hp-kbd-rgb/
 ├── keyboard_type          (ro)   e.g. 0x01
 ├── zone_count             (ro)   1 or 4
+├── backlight_on           (root) read: firmware on/off state, follows the backlight key; write 0: switch off, keep colours
 └── zero_insize_support    (ro)
 ```
 

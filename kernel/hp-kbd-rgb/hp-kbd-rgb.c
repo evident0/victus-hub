@@ -254,7 +254,8 @@ static int hp_kbd_backlight_paint(void)
 	return 0;
 }
 
-static bool hp_kbd_backlight_is_on(void)
+/* 1 or 0, or a negative error when the firmware does not answer. */
+static int hp_kbd_backlight_state(void)
 {
 	u8 data = 0;
 	int ret;
@@ -263,9 +264,15 @@ static bool hp_kbd_backlight_is_on(void)
 				     HPWMI_BACKLIGHT, &data,
 				     sizeof(data), sizeof(data));
 	if (ret)
-		return false;
+		return ret < 0 ? ret : -EIO;
 
-	return data == HPWMI_BACKLIGHT_SET_ON_QUERY;
+	/* Some keys step through levels in the low bits; bit 7 is on. */
+	return !!(data & 0x80);
+}
+
+static bool hp_kbd_backlight_is_on(void)
+{
+	return hp_kbd_backlight_state() > 0;
 }
 
 static int hp_kbd_backlight_set_on(bool on)
@@ -310,6 +317,9 @@ static int hp_kbd_set_brightness(struct led_classdev *led_cdev,
 	 */
 	level_changed = !priv->brightness_known ||
 			priv->last_brightness != brightness;
+	/* A dark zone has no colour to show, and a resume may repeat the level. */
+	if (!level_changed && !brightness)
+		return 0;
 	if (level_changed && brightness && !hp_kbd_backlight_is_on()) {
 		ret = hp_kbd_backlight_set_on(true);
 		if (ret)
@@ -343,6 +353,67 @@ static ssize_t keyboard_type_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(keyboard_type);
 
+/*
+ * The backlight key is handled by the firmware, which tells nobody. Reading
+ * this shows what it did. Writing 0 switches the whole backlight off in
+ * firmware and keeps the colours, so the key can bring them back; a brightness
+ * of 0 would paint them black. To switch on, write a brightness.
+ */
+static ssize_t backlight_on_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	int state;
+
+	scoped_guard(mutex, &hp_kbd_state_lock)
+		state = hp_kbd_backlight_state();
+	if (state < 0)
+		return state;
+
+	return sysfs_emit(buf, "%d\n", state);
+}
+
+static int hp_kbd_backlight_off(void)
+{
+	int ret, i;
+
+	guard(mutex)(&hp_kbd_state_lock);
+
+	ret = hp_kbd_backlight_set_on(false);
+	if (ret)
+		return ret;
+	/* Let the caller fall back to black where the command does nothing. */
+	if (hp_kbd_backlight_state() > 0)
+		return -EIO;
+
+	for (i = 0; i < HP_MAX_KBD_ZONES; i++) {
+		hp_kbd_rgb.leds[i].led_cdev.brightness = LED_OFF;
+		hp_kbd_rgb.priv[i].last_brightness = LED_OFF;
+		hp_kbd_rgb.priv[i].brightness_known = true;
+	}
+	hp_kbd_rgb.white.brightness = LED_OFF;
+
+	return 0;
+}
+
+static ssize_t backlight_on_store(struct device *dev,
+				  struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	bool on;
+	int ret;
+
+	ret = kstrtobool(buf, &on);
+	if (ret)
+		return ret;
+	if (on)
+		return -EINVAL;
+	ret = hp_kbd_backlight_off();
+
+	return ret ? ret : count;
+}
+/* Each read is a firmware call, so keep it to the daemon. */
+static DEVICE_ATTR_ADMIN_RW(backlight_on);
+
 static ssize_t zone_count_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
@@ -358,6 +429,7 @@ static ssize_t zero_insize_support_show(struct device *dev,
 static DEVICE_ATTR_RO(zero_insize_support);
 
 static struct attribute *hp_kbd_rgb_attrs[] = {
+	&dev_attr_backlight_on.attr,
 	&dev_attr_keyboard_type.attr,
 	&dev_attr_zone_count.attr,
 	&dev_attr_zero_insize_support.attr,

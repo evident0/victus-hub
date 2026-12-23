@@ -12,6 +12,12 @@ use victus_core::{
 use crate::binds::ProgramShortcuts;
 use crate::platform::Platform;
 
+/// How often the firmware's backlight state is read, how soon a change is
+/// checked again, and how long after our own switch it is not trusted.
+const BACKLIGHT_POLL_S: f64 = 2.0;
+const BACKLIGHT_CONFIRM_S: f64 = 0.4;
+const BACKLIGHT_SETTLE_S: f64 = 1.0;
+
 #[derive(Debug, Clone, Copy)]
 pub enum ProfileRequest {
     Select(i32),
@@ -37,6 +43,11 @@ pub struct Runtime<P: Platform> {
     light_last_brightness: Option<i32>,
     light_anim_step: f64,
     light_last_anim: f64,
+    /// When this daemon last switched the backlight, and last asked for its state.
+    light_switched_at: f64,
+    light_last_state_poll: f64,
+    /// Readings in a row that disagree with what this daemon last set.
+    light_key_readings: u8,
     #[cfg(test)]
     pub published: Vec<LightingSettings>,
     lighting_tx: Option<SyncSender<String>>,
@@ -69,6 +80,9 @@ impl<P: Platform> Runtime<P> {
             light_last_brightness: None,
             light_anim_step: 0.0,
             light_last_anim: 0.0,
+            light_switched_at: 0.0,
+            light_last_state_poll: 0.0,
+            light_key_readings: 0,
             #[cfg(test)]
             published: Vec::new(),
             lighting_tx: None,
@@ -294,6 +308,12 @@ impl<P: Platform> Runtime<P> {
     }
 
     pub fn prepare_sleep(&mut self) {
+        // The key may have been pressed since the last poll. Ask now, because
+        // resume restores the saved state.
+        if !self.suspended && !self.light_dimmed && self.light_backlight_on == Some(true)
+            && self.platform.keyboard_backlight() == Some(false) {
+            self.adopt_backlight(false);
+        }
         self.suspended = true;
         self.sync_gpu_policy();
         if let Err(error) = self.platform.pwm_enable(2) {
@@ -302,6 +322,7 @@ impl<P: Platform> Runtime<P> {
         if let Err(error) = self.platform.keyboard_brightness(0) {
             log::error!("prepare-sleep: keyboard off failed: {error}");
         }
+        self.light_last_brightness = None;
         self.invalidate_lighting(true);
     }
 
@@ -477,8 +498,49 @@ impl<P: Platform> Runtime<P> {
         }
     }
 
+    /// Notice the laptop's backlight key, which the firmware handles by itself.
+    /// Two readings in a row must agree, so a write still settling in the
+    /// firmware is not taken for a key press. Returns whether to hold still
+    /// until that is decided.
+    fn follow_backlight_key(&mut self, now: f64) -> bool {
+        let Some(expected) = self.light_backlight_on else { return false };
+        if self.light_dimmed || now - self.light_switched_at < BACKLIGHT_SETTLE_S { return false; }
+        let wait = if self.light_key_readings > 0 { BACKLIGHT_CONFIRM_S } else { BACKLIGHT_POLL_S };
+        if now - self.light_last_state_poll < wait { return self.light_key_readings > 0; }
+        self.light_last_state_poll = now;
+        match self.platform.keyboard_backlight() {
+            Some(actual) if actual != expected => {
+                self.light_key_readings += 1;
+                if self.light_key_readings < 2 { return true; }
+                self.adopt_backlight(actual);
+                self.publish(&self.state.lighting.clone());
+            }
+            _ => self.light_key_readings = 0,
+        }
+        false
+    }
+
+    /// Make the key's choice the saved setting, as if made in the app.
+    fn adopt_backlight(&mut self, on: bool) {
+        log::info!("[keyboard-rgb] backlight key: {}", if on { "on" } else { "off" });
+        self.light_key_readings = 0;
+        self.state.lighting.enabled = on;
+        if on && self.state.lighting.brightness == 0 { self.state.lighting.brightness = 255; }
+        self.persist();
+        self.light_last_brightness = None;
+        self.invalidate_lighting(true);
+    }
+
+    fn note_backlight(&mut self, on: bool, now: f64) {
+        if self.light_backlight_on != Some(on) {
+            self.light_switched_at = now;
+            self.light_key_readings = 0;
+        }
+        self.light_backlight_on = Some(on);
+    }
+
     pub fn lighting_tick(&mut self, now: f64) {
-        if self.suspended {
+        if self.suspended || self.follow_backlight_key(now) {
             return;
         }
         let zones = self.platform.zone_count().max(1);
@@ -517,7 +579,7 @@ impl<P: Platform> Runtime<P> {
         if want_off {
             if self.light_backlight_on != Some(false) && now - self.light_last_send >= 0.200 {
                 let _ = self.platform.keyboard_brightness(0);
-                self.light_backlight_on = Some(false);
+                self.note_backlight(false, now);
                 self.light_last_send = now;
                 self.light_last_brightness = Some(0);
                 self.invalidate_lighting(false);
@@ -546,7 +608,7 @@ impl<P: Platform> Runtime<P> {
             let _ = self.platform.keyboard_color(None, color.red, color.green, color.blue);
             self.light_last_send = now;
             self.light_last_color = Some(color);
-            self.light_backlight_on = Some(true);
+            self.note_backlight(true, now);
         }
     }
 
@@ -569,7 +631,7 @@ impl<P: Platform> Runtime<P> {
         }
         if any_write || self.light_backlight_on != Some(true) {
             self.light_last_send = now;
-            self.light_backlight_on = Some(true);
+            self.note_backlight(true, now);
         }
     }
 

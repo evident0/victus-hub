@@ -10,7 +10,7 @@ const MOCKS: &str = r#"
 typedef uint8_t u8;
 typedef int64_t time64_t;
 enum led_brightness { LED_OFF = 0, LED_FULL = 255 };
-struct led_classdev { int brightness; };
+struct led_classdev { enum led_brightness brightness; };
 struct mc_subled { unsigned int intensity, brightness; };
 struct led_classdev_mc { struct led_classdev led_cdev; struct mc_subled *subled_info; };
 #define HP_COLOR_TABLE_SIZE 128
@@ -28,7 +28,7 @@ enum { HPWMI_BACKLIGHT_COLOR_GET_QUERY = 2, HPWMI_BACKLIGHT_COLOR_SET_QUERY, HPW
 struct hp_kbd_led_priv { unsigned int zone; enum led_brightness last_brightness; bool brightness_known; };
 static struct {
     struct led_classdev_mc leds[4]; struct hp_kbd_led_priv priv[4];
-    struct mc_subled subleds[4][3]; unsigned int zone_count;
+    struct mc_subled subleds[4][3]; unsigned int zone_count; struct led_classdev white;
 } hp_kbd_rgb;
 static int hp_kbd_state_lock;
 static u8 cached_table[HP_COLOR_TABLE_SIZE];
@@ -123,8 +123,8 @@ int main(void)
 
 fn functions() -> String {
     let source = source();
-    ["hp_kbd_backlight_get_color_table", "hp_kbd_backlight_paint", "hp_kbd_backlight_is_on", "hp_kbd_backlight_set_on",
-     "hp_led_get_priv", "hp_kbd_set_brightness"].map(|name| extract_function(&source, name)).join("\n")
+    ["hp_kbd_backlight_get_color_table", "hp_kbd_backlight_paint", "hp_kbd_backlight_state", "hp_kbd_backlight_is_on", "hp_kbd_backlight_set_on",
+     "hp_led_get_priv", "hp_kbd_set_brightness", "hp_kbd_backlight_off"].map(|name| extract_function(&source, name)).join("\n")
 }
 
 #[test]
@@ -164,6 +164,27 @@ int main(void)
     /* A backlight that is off comes on when a level is set. */
     setup(4); backlight = 0x64;
     assert(color(1, 7, 8, 9, 128) == 0 && switches == 1 && backlight == 0xE4);
+
+    /* The key switches off: later frames must not light the keyboard. */
+    backlight = 0x64;
+    assert(color(1, 70, 80, 90, 128) == 0 && backlight == 0x64 && hp_kbd_backlight_state() == 0);
+    backlight = 0x80 | 50; /* A key with levels: any level counts as on. */
+    assert(hp_kbd_backlight_state() == 1);
+    backlight_status = 3;
+    assert(hp_kbd_backlight_state() == -EIO);
+    backlight_status = 0;
+
+    /* Switched off as a whole, the colours stay for the key to bring back. */
+    u8 kept[128]; memcpy(kept, table, 128);
+    assert(hp_kbd_backlight_off() == 0 && backlight == 0x64);
+    for (int z = 0; z < 4; z++) assert(hp_kbd_set_brightness(&hp_kbd_rgb.leds[z].led_cdev, 0) == 0);
+    assert(!memcmp(kept, table, 128) && backlight == 0x64);
+    /* A brightness lights it again, although the level is the old one. */
+    assert(color(1, 70, 80, 90, 128) == 0 && backlight == 0xE4);
+
+    /* Firmware that ignores the switch is reported, not trusted. */
+    ignore_switch = true;
+    assert(hp_kbd_backlight_off() == -EIO);
     return 0;
 }
 "#));
