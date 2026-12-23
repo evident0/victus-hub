@@ -826,14 +826,12 @@ fn sensors() -> (Box, Sensors) {
     (page, Sensors { list, rows, collapsed })
 }
 
-/// A setting with its control below the text instead of beside it.
-fn tall_row(title: &str, subtitle: &str, control: &Box) -> Box {
-    let text = settings_row(title, subtitle, &Box::new(Orientation::Horizontal, 0));
-    text.set_margin_bottom(0);
+/// A setting that is hidden where the laptop does not offer it.
+fn optional_row(title: &str, subtitle: &str, control: &Box, shown: bool) -> Box {
     let wrap = Box::new(Orientation::Vertical, 0);
-    wrap.append(&text);
-    wrap.append(control);
+    wrap.append(&settings_row(title, subtitle, control));
     wrap.append(&widgets::hairline());
+    wrap.set_visible(shown);
     wrap
 }
 
@@ -857,8 +855,8 @@ fn settings(host: &crate::HostView) -> (Box, Settings) {
     body.append(&settings_row("Eco on battery", "Goes back when you plug in", &battery));
     body.append(&widgets::hairline());
     let limit = slider("", 50.0, 100.0, 1.0);
-    let limit_wrap = tall_row("Battery limit", "Stops charging here while the laptop is on. 100 % is no limit", &limit.row);
-    limit_wrap.set_visible(host.battery_limit);
+    let limit_wrap = optional_row("Battery limit", "Stops charging here. 100 % is no limit", &limit.row, host.battery_limit);
+    limit_wrap.set_tooltip_text(Some("Works while the laptop is on. Asleep or off, it may charge past the limit"));
     body.append(&limit_wrap);
     let (gpu_row, gpu_buttons) = widgets::compact_segment(&["Auto", "Base", "Boost", "Max"]);
     for (button, tip) in gpu_buttons.iter().zip([
@@ -869,19 +867,17 @@ fn settings(host: &crate::HostView) -> (Box, Settings) {
     ]) {
         button.set_tooltip_text(Some(tip));
     }
-    gpu_row.set_margin_top(8);
-    gpu_row.set_margin_bottom(14);
-    let gpu_wrap = tall_row("GPU power", "Auto follows the power mode", &gpu_row);
-    gpu_wrap.set_visible(host.gpu_power);
+    let gpu_wrap = optional_row("GPU power", "Auto follows the power mode", &gpu_row, host.gpu_power);
     body.append(&gpu_wrap);
     let gain = slider("", 0.0, f64::from(victus_core::POWER_GAIN_MAX_W), 1.0);
-    let gain_wrap = tall_row("Power gain", "Extra watts for the CPU and GPU. Runs warmer", &gain.row);
-    gain_wrap.set_visible(host.power_gain);
+    let gain_wrap = optional_row("Power gain", "Extra watts for the CPU and GPU. Runs warmer", &gain.row, host.power_gain);
     body.append(&gain_wrap);
     for slider in [&limit, &gain] {
-        // The title is above, so the slider needs no name beside it.
+        // The row has the title already.
         if let Some(name) = slider.row.first_child() { name.set_visible(false); }
-        slider.row.set_margin_top(4);
+        slider.row.set_margin_top(0);
+        slider.row.set_margin_bottom(0);
+        slider.scale.set_size_request(110, -1);
         widgets::scroll_past(&slider.row);
     }
     let fan_modes = widgets::switch();
