@@ -21,6 +21,9 @@ pub trait Platform: Send {
     /// Whether the firmware has the backlight on. The laptop's own backlight
     /// key changes this without telling anyone. `None` where it cannot be read.
     fn keyboard_backlight(&self) -> Option<bool> { None }
+    /// The level Linux has for each keyboard LED, without asking the firmware.
+    /// Desktops write it through UPower; the backlight key does not change it.
+    fn keyboard_levels(&self) -> Vec<i32> { Vec::new() }
     /// Whether a display is lit. `None` when that is unknown.
     fn display_lit(&self) -> Option<bool> { None }
     fn manual_fan(&self) -> bool;
@@ -66,6 +69,8 @@ pub struct FakePlatform {
     pub white: bool,
     /// The firmware's on/off state, for keyboards that report one.
     pub backlight: Option<bool>,
+    /// The LED level Linux reports, for keyboards with LEDs.
+    pub led: Option<i32>,
     pub display: Option<bool>,
     pub keys: Vec<KeySpot>,
 }
@@ -90,6 +95,7 @@ impl Default for FakePlatform {
             gpu_asleep: false,
             white: false,
             backlight: None,
+            led: None,
             display: None,
             keys: Vec::new(),
         }
@@ -111,16 +117,19 @@ impl Platform for FakePlatform {
     }
     fn keyboard_color(&mut self, zone: Option<i32>, red: u8, green: u8, blue: u8) -> HubResult<String> {
         self.log.push(format!("color {zone:?} {red} {green} {blue}"));
+        if self.led.is_some() { self.led = Some(255); }
         Ok("color".into())
     }
     fn keyboard_brightness(&mut self, level: i32) -> HubResult<String> {
         self.log.push(format!("brightness {level}"));
         if self.backlight.is_some() { self.backlight = Some(level > 0); }
+        if self.led.is_some() { self.led = Some(level); }
         Ok("brightness".into())
     }
     fn keyboard_user_brightness(&mut self, level: i32) -> HubResult<String> {
         self.log.push(format!("user-brightness {level}"));
         if self.backlight.is_some() && level > 0 { self.backlight = Some(true); }
+        if self.led.is_some() { self.led = Some(level); }
         Ok("user-brightness".into())
     }
     fn keyboard_frame_done(&mut self) {
@@ -140,6 +149,9 @@ impl Platform for FakePlatform {
     }
     fn keyboard_backlight(&self) -> Option<bool> {
         self.backlight
+    }
+    fn keyboard_levels(&self) -> Vec<i32> {
+        self.led.into_iter().collect()
     }
     fn display_lit(&self) -> Option<bool> {
         self.display

@@ -360,6 +360,11 @@ impl Platform for SysPlatform {
         if self.per_key().is_some() { return None; }
         read_text(&self.kbd_platform.join("backlight_on")).map(|text| text == "1")
     }
+    fn keyboard_levels(&self) -> Vec<i32> {
+        if self.per_key().is_some() { return Vec::new(); }
+        self.led(None).unwrap_or_default().iter()
+            .filter_map(|led| victus_hw::read_int(&led.join("brightness"))).map(|level| level as i32).collect()
+    }
     fn display_lit(&self) -> Option<bool> {
         victus_hw::display_lit(Path::new("/sys/class/drm"))
     }

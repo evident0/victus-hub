@@ -224,6 +224,62 @@ fn a_backlight_switched_off_by_key_stays_off_after_sleep() {
 }
 
 #[test]
+fn the_desktop_may_switch_the_keyboard_off_for_a_while() {
+    for white in [false, true] {
+        let dir = offline_scratch("desktop-off");
+        let mut runtime = runtime(&dir);
+        (runtime.platform.backlight, runtime.platform.led, runtime.platform.white) = (Some(true), Some(255), white);
+        if white { runtime.platform.zones = 1; }
+        runtime.set_lighting(LightingSettings { effect: "wave".into(), ..LightingSettings::default() });
+        run_lighting(&mut runtime, 10.0, 5.0);
+
+        // UPower writes the LED. A white LED takes the firmware's switch along.
+        runtime.platform.led = Some(0);
+        if white { runtime.platform.backlight = Some(false); }
+        assert_eq!(run_lighting(&mut runtime, 20.0, 60.0), ["brightness 0"]);
+        assert!(runtime.snapshot().lighting.enabled, "the desktop's choice was saved");
+
+        // Brought back by the desktop, whatever level it writes.
+        runtime.platform.led = Some(100);
+        assert!(run_lighting(&mut runtime, 90.0, 2.0).iter().any(|line| line.starts_with("color")));
+        assert_eq!(runtime.platform.led, Some(255));
+
+        // Brought back by the laptop's own key.
+        runtime.platform.led = Some(0);
+        run_lighting(&mut runtime, 100.0, 5.0);
+        runtime.platform.backlight = Some(true);
+        assert!(run_lighting(&mut runtime, 110.0, 5.0).iter().any(|line| line.starts_with("color")));
+
+        // Going to sleep in the dark does not save "off" either.
+        runtime.platform.led = Some(0);
+        runtime.platform.backlight = Some(false);
+        runtime.prepare_sleep();
+        runtime.resume();
+        run_lighting(&mut runtime, 120.0, 5.0);
+        assert!(runtime.snapshot().lighting.enabled);
+        assert_eq!(runtime.platform.led, Some(255));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn a_backlight_that_is_off_in_the_settings_is_not_the_desktops_doing() {
+    let dir = offline_scratch("desktop-off-settings");
+    let mut runtime = runtime(&dir);
+    runtime.platform.led = Some(255);
+    runtime.set_lighting(LightingSettings { idle_timeout: 5, ..LightingSettings::default() });
+    runtime.platform.idle = 0.0;
+    run_lighting(&mut runtime, 10.0, 2.0);
+    runtime.platform.idle = 10.0;
+    run_lighting(&mut runtime, 20.0, 2.0);
+    assert!(runtime.light_dimmed && !runtime.light_desktop_off);
+    runtime.set_lighting(LightingSettings { enabled: false, ..LightingSettings::default() });
+    run_lighting(&mut runtime, 30.0, 2.0);
+    assert!(!runtime.light_desktop_off);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn idle_dimming_is_not_mistaken_for_the_backlight_key() {
     let dir = offline_scratch("backlight-idle");
     let mut runtime = runtime(&dir);

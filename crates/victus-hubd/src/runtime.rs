@@ -48,6 +48,8 @@ pub struct Runtime<P: Platform> {
     light_last_state_poll: f64,
     /// Readings in a row that disagree with what this daemon last set.
     light_key_readings: u8,
+    /// The desktop has switched the backlight off, for now.
+    light_desktop_off: bool,
     display_last_poll: f64,
     display_seen_lit: bool,
     display_dark: bool,
@@ -86,6 +88,7 @@ impl<P: Platform> Runtime<P> {
             light_switched_at: 0.0,
             light_last_state_poll: 0.0,
             light_key_readings: 0,
+            light_desktop_off: false,
             display_last_poll: 0.0,
             display_seen_lit: false,
             display_dark: false,
@@ -317,7 +320,7 @@ impl<P: Platform> Runtime<P> {
         // The key may have been pressed since the last poll. Ask now, because
         // resume restores the saved state.
         if !self.suspended && !self.light_dimmed && self.light_backlight_on == Some(true)
-            && self.platform.keyboard_backlight() == Some(false) {
+            && !self.desktop_switched_off() && self.platform.keyboard_backlight() == Some(false) {
             self.adopt_backlight(false);
         }
         self.suspended = true;
@@ -539,6 +542,35 @@ impl<P: Platform> Runtime<P> {
         false
     }
 
+    /// Whether an LED this daemon lit now stands at zero. Only the desktop does
+    /// that: its brightness slider, or dimming while nobody is there.
+    fn desktop_switched_off(&self) -> bool {
+        self.light_backlight_on == Some(true) && !self.light_dimmed
+            && self.light_last_brightness.is_some_and(|level| level > 0)
+            && self.platform.keyboard_levels().contains(&0)
+    }
+
+    /// Leave the backlight off while the desktop wants it off. That is not a
+    /// setting to save: GNOME does it whenever the session goes idle, and turns
+    /// the light on again itself. Returns whether to hold still.
+    fn follow_desktop(&mut self, now: f64) -> bool {
+        if !self.light_desktop_off {
+            if !self.desktop_switched_off() { return false; }
+            // The desktop may have reached one zone of several.
+            let _ = self.platform.keyboard_brightness(0);
+            self.note_backlight(false, now);
+            self.light_desktop_off = true;
+            return true;
+        }
+        if self.platform.keyboard_levels().iter().any(|level| *level > 0) {
+            self.light_last_brightness = None;
+            self.invalidate_lighting(true);
+            return false;
+        }
+        // The key still works, and lights the keyboard again.
+        self.follow_backlight_key(now) || self.light_desktop_off
+    }
+
     /// Make the key's choice the saved setting, as if made in the app.
     fn adopt_backlight(&mut self, on: bool) {
         log::info!("[keyboard-rgb] backlight key: {}", if on { "on" } else { "off" });
@@ -559,7 +591,7 @@ impl<P: Platform> Runtime<P> {
     }
 
     pub fn lighting_tick(&mut self, now: f64) {
-        if self.suspended || self.follow_backlight_key(now) {
+        if self.suspended || self.follow_desktop(now) || self.follow_backlight_key(now) {
             return;
         }
         let zones = self.platform.zone_count().max(1);
@@ -670,6 +702,7 @@ impl<P: Platform> Runtime<P> {
         self.light_last_zone = vec![None; zones];
         if reset_backlight {
             self.light_backlight_on = None;
+            self.light_desktop_off = false;
         }
     }
 
