@@ -282,3 +282,26 @@ fn effects_hold_still_while_every_display_is_off() {
     assert!(log.contains(&"color Some(0) 1 2 3".to_owned()), "{log:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_per_key_keyboard_gets_whole_frames_and_is_dark_before_sleep() {
+    let dir = offline_scratch("per-key");
+    let mut runtime = runtime(&dir);
+    run_lighting(&mut runtime, 10.0, 1.0);
+    // It turns up after the daemon started.
+    runtime.platform.keys = victus_hw::sample_keys();
+    let count = runtime.platform.keys.len();
+    runtime.platform.zones = count as i32;
+    let mut colors = vec!["#000000".to_owned(); count];
+    colors[count - 1] = "#010203".into();
+    runtime.set_lighting(LightingSettings { zone_colors: colors, ..LightingSettings::default() });
+    let log = run_lighting(&mut runtime, 20.0, 2.0);
+    assert_eq!(log.iter().filter(|line| line.starts_with("color")).count(), count);
+    assert_eq!(log.last().map(String::as_str), Some("frame"));
+    assert_eq!(log.iter().filter(|line| *line == "frame").count(), 1);
+    assert!(log.contains(&format!("color Some({}) 1 2 3", count - 1)));
+    runtime.prepare_sleep();
+    let log = std::mem::take(&mut runtime.platform.log);
+    assert_eq!(log[log.len() - 2..], ["brightness 0", "flush"]);
+    let _ = std::fs::remove_dir_all(dir);
+}

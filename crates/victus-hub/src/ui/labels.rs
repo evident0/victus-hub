@@ -86,7 +86,9 @@ pub(super) fn light_subtitle(model: &Model) -> String {
     if model.host.keyboard_white { return "On".into(); }
     let name = title_effect(&model.state.lighting.effect);
     let zones = model.state.lighting.zone_colors.len();
-    if zones > 1 {
+    if !model.host.keys.is_empty() {
+        format!("{name} · per key")
+    } else if zones > 1 {
         format!("{name} · {zones} zones")
     } else {
         name

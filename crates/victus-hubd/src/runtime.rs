@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::sync::mpsc::SyncSender;
 
 use victus_core::{
-    active_curve_drives_fans, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action, lighting_frames,
+    active_curve_drives_fans, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action, key_frames,
     lighting_to_value, normalize_lighting_settings, step_brightness_settings, step_effect_settings, step_increment,
     FanConfig, FanController, FanEnable, FanIo, HardwareAction, HubResult, LightingSettings, PowerPolicy, RgbColor,
     ANIM_INTERVAL_MS, STATIC_INTERVAL_MS,
@@ -328,6 +328,7 @@ impl<P: Platform> Runtime<P> {
         if let Err(error) = self.platform.keyboard_brightness(0) {
             log::error!("prepare-sleep: keyboard off failed: {error}");
         }
+        self.platform.keyboard_flush();
         self.light_last_brightness = None;
         self.invalidate_lighting(true);
     }
@@ -562,6 +563,11 @@ impl<P: Platform> Runtime<P> {
             return;
         }
         let zones = self.platform.zone_count().max(1);
+        if self.light_last_zone.len() != zones as usize {
+            // A per-key keyboard turned up after the daemon started.
+            self.light_last_brightness = None;
+            self.invalidate_lighting(true);
+        }
         let settings = self.shown_lighting(zones);
         let dt = (now - self.light_last_anim).max(0.0);
         self.light_last_anim = now;
@@ -615,7 +621,7 @@ impl<P: Platform> Runtime<P> {
             }
         }
         if self.display_dark && self.light_backlight_on == Some(true) { return; }
-        let frames = lighting_frames(&settings, zones, self.light_anim_step);
+        let frames = key_frames(&settings, zones, self.light_anim_step, self.platform.keyboard_keys());
         let min_interval = if animated { 0.050 } else { 0.200 };
         if zones <= 1 {
             self.tick_single(now, frames.first().copied().unwrap_or(RgbColor::new(0, 0, 0)), min_interval);
@@ -651,6 +657,7 @@ impl<P: Platform> Runtime<P> {
             }
             any_write = true;
         }
+        if any_write { self.platform.keyboard_frame_done(); }
         if any_write || self.light_backlight_on != Some(true) {
             self.light_last_send = now;
             self.note_backlight(true, now);

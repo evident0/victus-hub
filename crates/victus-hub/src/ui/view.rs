@@ -248,7 +248,8 @@ pub(super) fn refresh_view(session: &Session) {
     let zone_index = if session.zone_target.get() < 0 {
         session.built.keyboard.zone_buttons.len().checked_sub(1)
     } else {
-        usize::try_from(session.zone_target.get()).ok()
+        // No button stands for a single key.
+        usize::try_from(session.zone_target.get()).ok().filter(|_| session.model.borrow().host.keys.is_empty())
     };
     widgets::mark(&session.built.keyboard.zone_buttons, zone_index);
     let animated = enabled && !white && effect_is_animated(&effect);
@@ -258,7 +259,8 @@ pub(super) fn refresh_view(session: &Session) {
     let head = if white {
         format!("White backlight · {}", if enabled { "on" } else { "off" })
     } else if enabled {
-        format!("{zones} zone{} · {}", if zones == 1 { "" } else { "s" }, effect.replace('_', " "))
+        let part = if session.model.borrow().host.keys.is_empty() { "zone" } else { "key" };
+        format!("{zones} {part}{} · {}", if zones == 1 { "" } else { "s" }, effect.replace('_', " "))
     } else {
         "off".into()
     };

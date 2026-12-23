@@ -625,7 +625,9 @@ fn keyboard(zones: i32, white: bool) -> (Box, Keyboard) {
         effect_buttons.extend(buttons);
     }
     page.append(&effects);
-    let mut zone_labels = victus_core::ZONE_NAMES.iter().take(usize::try_from(zones.max(1)).unwrap_or(1)).map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    // Single keys are picked in the picture.
+    let named_zones = if zones > 4 { 0 } else { usize::try_from(zones.max(1)).unwrap_or(1) };
+    let mut zone_labels = victus_core::ZONE_NAMES.iter().take(named_zones).map(|name| (*name).to_owned()).collect::<Vec<_>>();
     if zones > 1 {
         zone_labels.push("All".to_owned());
     }
@@ -638,6 +640,11 @@ fn keyboard(zones: i32, white: bool) -> (Box, Keyboard) {
     select.add_css_class("select-label");
     zone_row.append(&select);
     zone_row.append(&zone_buttons_row);
+    if zones > 4 {
+        let hint = Label::new(Some("or click a key"));
+        hint.add_css_class("sub");
+        zone_row.append(&hint);
+    }
     let zone_spacer = Box::new(Orientation::Horizontal, 0);
     zone_spacer.set_hexpand(true);
     zone_row.append(&zone_spacer);

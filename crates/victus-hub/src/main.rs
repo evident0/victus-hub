@@ -27,6 +27,7 @@ fn main() {
 
 /// Zone count is read-only. Offline preview uses `VICTUS_HUB_EMULATE_ZONES`
 /// (0 for a white backlight) and does not open `/sys`.
+/// `VICTUS_HUB_EMULATE_KEYS=1` shows a per-key keyboard.
 fn zone_count(offline: bool) -> i32 {
     if let Ok(value) = std::env::var("VICTUS_HUB_EMULATE_ZONES") {
         if let Ok(zones) = value.parse::<i32>() {
@@ -73,6 +74,7 @@ fn fill_host(model: &mut victus_hub::Model, offline: bool) {
         let emulated = std::env::var("VICTUS_HUB_EMULATE_ZONES").ok().and_then(|value| value.parse::<i32>().ok());
         host.keyboard = emulated.is_some_and(|zones| zones >= 0) || model.zones > 1;
         host.keyboard_white = emulated == Some(0);
+        if std::env::var("VICTUS_HUB_EMULATE_KEYS").as_deref() == Ok("1") { model.set_keys(victus_hw::sample_keys()); }
         return;
     }
     let caps = victus_hw::detect_capabilities(

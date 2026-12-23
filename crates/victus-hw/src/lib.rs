@@ -7,8 +7,10 @@
 #![allow(clippy::module_name_repetitions, clippy::doc_markdown, clippy::too_many_arguments)]
 
 mod cpufreq;
+pub mod hid;
 mod lm;
 mod nvidia;
+mod perkey;
 mod rapl;
 mod sensors;
 mod sysfs;
@@ -19,6 +21,7 @@ pub use nvidia::{
     amd_or_nouveau_temp_c, note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv, read_smi_line,
     runtime_suspended, smi_due, Nvml, NvidiaFields, SmiBackoff,
 };
+pub use perkey::{sample_keys, HidPaths, PerKeyKeyboard};
 pub use rapl::RaplSampler;
 pub use sensors::{cpu_temp_c, dgpu_suspended, SensorSampler};
 pub use undervolt::apply_undervolt;

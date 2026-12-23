@@ -41,10 +41,11 @@ pub use keys::{
 };
 pub use legacy::{desktop_config_dir, migrated_state, settings};
 pub use lighting::{
-    compute_anim_color, effect_is_animated, effects_for_zone_count, hex_to_rgb, lighting_frames,
-    lighting_from_value, lighting_to_value, normalize_effect, normalize_lighting_settings, rgb_to_hex,
+    compute_anim_color, effect_is_animated, effects_for_zone_count, hex_to_rgb, key_frames, keys_from_value, keys_to_value,
+    lighting_frames,
+    lighting_from_value, lighting_to_value, normalize_effect, normalize_lighting_settings, normalize_zone_colors, rgb_to_hex,
     spatial_index, step_brightness_settings, step_effect_settings, step_increment, zone_for_key,
-    LightingSettings, RgbColor, ANIM_INTERVAL_MS, BRIGHTNESS_STEPS, DEFAULT_COLOR, DEFAULT_COLOR2,
+    KeySpot, LightingSettings, RgbColor, ANIM_INTERVAL_MS, BRIGHTNESS_STEPS, DEFAULT_COLOR, DEFAULT_COLOR2,
     STATIC_INTERVAL_MS, ZONE_NAMES,
 };
 pub use loglevel::{debug_level_from_value, journal_line_visible, message_debug_level, terminal_line_visible};

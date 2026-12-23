@@ -25,9 +25,12 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   on heat / slow on cooldown), *max* (100%), and *custom* (your
   temperature curves).
 - **Mux switch** Hardware Mux switch support.
-- **Keyboard RGB** — static color and brightness via a custom
-  `hp-kbd-rgb` kernel module. Optional idle-dim when
-  you stop typing.
+- **Keyboard lighting** — colors, effects and brightness for one-zone and
+  four-zone keyboards via a custom `hp-kbd-rgb` kernel module, which also
+  switches white backlights on and off. Per-key keyboards need no module:
+  the daemon talks to HID LampArray keyboards and to HP's Primax keyboards
+  (OMEN 16, OMEN 17 and Transcend 16, 2021 to 2024) directly. Optional
+  idle-dim when you stop typing. The laptop's own backlight key is followed.
 - **Power limits** — set Sustained (sPPT), Fast (fPPT), and Slow limits,
   plus Tctl temperature, through `ryzenadj` for AMD CPUs. Intel CPUs show
   PL1 (long-term) and PL2 (short-term) limits using Linux RAPL.
@@ -82,8 +85,8 @@ older kernel does not add the missing API. Secure Boot automatic signing
 also requires DKMS 3 or newer and a shim/MOK-capable boot chain; Arch systems
 using only custom firmware keys need their own key-enrollment setup.
 
-RGB is optional: if `hp-kbd-rgb` cannot load (for example on a keyboard without
-supported RGB), installation continues with a message and disables its boot
+RGB is optional: if `hp-kbd-rgb` cannot load (for example on a per-key keyboard,
+which the daemon lights without it, or one without a backlight), installation continues with a message and disables its boot
 autoload entry. Fan control and the rest of the app can still be installed.
 Driver compilation/signing errors are reported as installation failures.
 
@@ -229,6 +232,9 @@ xvfb-run -a env GDK_BACKEND=x11 GSK_RENDERER=cairo G_DEBUG=fatal-warnings cargo 
   gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation \
   -- --ignored --nocapture
 ```
+
+`per_key_and_white_keyboards_show_only_what_they_can_do` covers per-key and
+white keyboards in the same way.
 
 To save page screenshots, add `VICTUS_HUB_UI_SNAPSHOTS=/tmp/victus-ui-snapshots`
 to the environment in that command. Screenshots include default pages and

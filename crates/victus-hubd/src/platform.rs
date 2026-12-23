@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use victus_core::{CpuPowerSample, HubResult, SensorSnapshot};
+use victus_core::{CpuPowerSample, HubResult, KeySpot, SensorSnapshot};
 
 /// Hardware side effects. The daemon passes this in; tests use [`FakePlatform`].
 pub trait Platform: Send {
@@ -9,6 +9,12 @@ pub trait Platform: Send {
     fn keyboard_color(&mut self, zone: Option<i32>, red: u8, green: u8, blue: u8) -> HubResult<String>;
     fn keyboard_brightness(&mut self, level: i32) -> HubResult<String>;
     fn keyboard_user_brightness(&mut self, level: i32) -> HubResult<String>;
+    /// End of one frame of `keyboard_color` calls.
+    fn keyboard_frame_done(&mut self) {}
+    /// Wait a moment for writes that happen in the background.
+    fn keyboard_flush(&mut self) {}
+    /// Where the keys are on a per-key keyboard, in zone order.
+    fn keyboard_keys(&self) -> &[KeySpot] { &[] }
     fn zone_count(&self) -> i32;
     /// The backlight has no colours, only on and off.
     fn keyboard_white(&self) -> bool { false }
@@ -61,6 +67,7 @@ pub struct FakePlatform {
     /// The firmware's on/off state, for keyboards that report one.
     pub backlight: Option<bool>,
     pub display: Option<bool>,
+    pub keys: Vec<KeySpot>,
 }
 
 impl Default for FakePlatform {
@@ -84,6 +91,7 @@ impl Default for FakePlatform {
             white: false,
             backlight: None,
             display: None,
+            keys: Vec::new(),
         }
     }
 }
@@ -114,6 +122,15 @@ impl Platform for FakePlatform {
         self.log.push(format!("user-brightness {level}"));
         if self.backlight.is_some() && level > 0 { self.backlight = Some(true); }
         Ok("user-brightness".into())
+    }
+    fn keyboard_frame_done(&mut self) {
+        self.log.push("frame".into());
+    }
+    fn keyboard_flush(&mut self) {
+        self.log.push("flush".into());
+    }
+    fn keyboard_keys(&self) -> &[KeySpot] {
+        &self.keys
     }
     fn zone_count(&self) -> i32 {
         self.zones

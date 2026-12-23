@@ -1033,6 +1033,7 @@ fn success_installs_isolated_service_and_launcher() {
     assert!(service.contains("/current/bin/victus-hubd"));
     assert!(!service.contains("python"));
     assert!(service.contains("DeviceAllow=char-nvidia* rw"));
+    assert!(service.contains("DeviceAllow=char-hidraw rw"));
     assert!(!service.contains("PYTHONPATH"));
     assert!(!service.contains("@ROOT_DIR@"));
     let launcher = harness.root.join("usr/local/bin/victus-hub");

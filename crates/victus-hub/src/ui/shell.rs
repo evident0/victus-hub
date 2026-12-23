@@ -119,6 +119,7 @@ pub fn hydrate_live(model: &mut Model) {
     match fetched_state(&socket) {
         Ok(value) => {
             model.hydrate(&value);
+            model.adopt_keys(&value);
             if model.state.initialized
                 && let Err(error) = crate::persist::mirror_daemon(model.offline, &model.host.conf_path, model.host.intel, &model.state)
                 && model.status.is_empty()

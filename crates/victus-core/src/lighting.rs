@@ -44,6 +44,40 @@ impl RgbColor {
     }
 }
 
+/// One key of a per-key keyboard, in key widths from the top left corner. Each
+/// key is a lighting zone, numbered by its place in the list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeySpot {
+    pub label: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// How many steps a moving effect takes across a per-key keyboard.
+const KEY_COLUMNS: i32 = 16;
+
+pub fn keys_to_value(keys: &[KeySpot]) -> Value {
+    let short = |value: f64| (value * 100.0).round() / 100.0;
+    keys.iter().map(|key| serde_json::json!([key.label, short(key.x), short(key.y), short(key.w), short(key.h)])).collect()
+}
+
+/// The keys the daemon reports, or none if any of them makes no sense.
+pub fn keys_from_value(value: &Value) -> Vec<KeySpot> {
+    let parse = |item: &Value| {
+        let number = |index: usize| item.get(index).and_then(Value::as_f64).filter(|value| (0.0..=100.0).contains(value));
+        Some(KeySpot {
+            label: item.get(0)?.as_str()?.to_owned(),
+            x: number(1)?,
+            y: number(2)?,
+            w: number(3)?,
+            h: number(4)?,
+        })
+    };
+    value.as_array().and_then(|items| items.iter().map(parse).collect()).unwrap_or_default()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LightingSettings {
     pub enabled: bool,
@@ -129,6 +163,8 @@ pub fn normalize_zone_colors(color: &str, zone_colors: &[String], zone_count: i3
     if zone_count <= 1 {
         return vec![primary];
     }
+    // Colours saved for zones say nothing about single keys.
+    let zone_colors = if zone_count > 4 && zone_colors.len() <= 4 { &[] } else { zone_colors };
     (0..zone_count)
         .map(|index| {
             zone_colors.get(index as usize).map(|value| valid_hex(value, &primary)).unwrap_or_else(|| primary.clone())
@@ -173,7 +209,7 @@ pub fn spatial_index(zone: usize, zone_count: i32) -> usize {
     if zone_count <= 1 {
         return 0;
     }
-    ZONE_SPATIAL_LTR.get(zone).copied().unwrap_or(zone)
+    if zone_count == 4 { ZONE_SPATIAL_LTR.get(zone).copied().unwrap_or(zone) } else { zone }
 }
 
 pub fn effect_is_animated(effect: &str) -> bool {
@@ -283,6 +319,12 @@ fn rainbow(hue: f64) -> RgbColor {
 }
 
 pub fn lighting_frames(settings: &LightingSettings, zone_count: i32, step: f64) -> Vec<RgbColor> {
+    key_frames(settings, zone_count, step, &[])
+}
+
+/// Like [`lighting_frames`]. On a per-key keyboard moving effects follow where
+/// the keys are, and the ones that flicker treat every key on its own.
+pub fn key_frames(settings: &LightingSettings, zone_count: i32, step: f64, keys: &[KeySpot]) -> Vec<RgbColor> {
     let n = zone_count.max(1);
     let normalized = normalize_lighting_settings(settings, n);
     let hexes = normalize_zone_colors(&normalized.color, &normalized.zone_colors, n);
@@ -294,9 +336,14 @@ pub fn lighting_frames(settings: &LightingSettings, zone_count: i32, step: f64) 
     }
     let primary = hex_to_rgb(&hexes[0]);
     let secondary = hex_to_rgb(&normalized.color2);
+    let moving = !keys.is_empty() && !matches!(normalized.effect.as_str(), "sparkle" | "disco");
+    let width = keys.iter().map(|key| key.x + key.w).fold(1.0, f64::max);
+    let place = |zone: usize| keys.get(zone).map_or(0, |key| {
+        (((key.x + key.w / 2.0) / width * f64::from(KEY_COLUMNS)) as i32).clamp(0, KEY_COLUMNS - 1)
+    });
     (0..n)
         .map(|zone| {
-            let spatial = spatial_index(zone as usize, n) as i32;
+            let (spatial, count) = if moving { (place(zone as usize), KEY_COLUMNS) } else { (spatial_index(zone as usize, n) as i32, n) };
             let source = if PER_ZONE.contains(&normalized.effect.as_str()) {
                 hex_to_rgb(&hexes[zone as usize])
             } else {
@@ -306,7 +353,7 @@ pub fn lighting_frames(settings: &LightingSettings, zone_count: i32, step: f64) 
                 &normalized.effect,
                 step,
                 spatial,
-                n,
+                count,
                 i32::from(source.red),
                 i32::from(source.green),
                 i32::from(source.blue),

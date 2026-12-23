@@ -106,3 +106,14 @@ fn undervolt_offsets_survive_settings_updates_without_overwriting_other_sections
     model.hydrate(&serde_json::json!({"profile": 2}));
     assert_eq!(model.profile, 2);
 }
+
+#[test]
+fn the_daemons_keys_make_a_per_key_keyboard() {
+    let mut model = Model::offline(1);
+    model.host.keyboard = false;
+    model.adopt_keys(&serde_json::json!({"capabilities": {"keyboard_lighting": false}}));
+    assert!(!model.host.keyboard && model.zones == 1);
+    let keys = victus_hw::sample_keys();
+    model.adopt_keys(&serde_json::json!({"capabilities": {"keyboard_keys": victus_core::keys_to_value(&keys)}}));
+    assert!(model.host.keyboard && model.zones == 90 && model.host.keys.len() == 90);
+}

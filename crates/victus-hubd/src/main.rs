@@ -36,9 +36,15 @@ fn main() {
     let signals = blocked_signals();
     let gpu = victus_hubd::gpu::GpuMonitor::start();
     let profile = Arc::new(AtomicI32::new(-1));
-    let platform = SysPlatform::installed().with_caches(Arc::clone(&gpu), Arc::clone(&profile));
-    let sampler = Arc::new(Mutex::new(SysPlatform::installed().with_caches(Arc::clone(&gpu), Arc::clone(&profile))));
-    let commands = Arc::new(Mutex::new(SysPlatform::installed().with_caches(Arc::clone(&gpu), Arc::clone(&profile))));
+    // A keyboard with LEDs from the kernel module is lit through the firmware.
+    let keyboard = victus_hw::PerKeyKeyboard::start(victus_hw::HidPaths::default(), || {
+        let leds = Path::new("/sys/class/leds");
+        !victus_hw::keyboard_lighting_supported(leds) && !victus_hw::keyboard_white_only(leds)
+    });
+    let installed = || SysPlatform::installed().with_caches(Arc::clone(&gpu), Arc::clone(&profile)).with_keyboard(Arc::clone(&keyboard));
+    let platform = installed();
+    let sampler = Arc::new(Mutex::new(installed()));
+    let commands = Arc::new(Mutex::new(installed()));
     if let Some(index) = victus_hubd::system::read_system_profile(Path::new("/etc/tuned/active_profile")) {
         profile.store(index, Ordering::Relaxed);
     }
@@ -76,6 +82,7 @@ fn main() {
         std::process::exit(1);
     }
     runtime.lock().expect("runtime lock").prepare_sleep();
+    keyboard.stop();
     gpu.stop();
 }
 

@@ -8,12 +8,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use victus_core::{profile_index_for_name, tuned_profile_for, CpuPowerSample, HubError, HubResult, SensorSnapshot, PROFILE_KEYS};
+use victus_core::{
+    keys_to_value, profile_index_for_name, tuned_profile_for, CpuPowerSample, HubError, HubResult, KeySpot, RgbColor,
+    SensorSnapshot, PROFILE_KEYS,
+};
 use victus_hw::{
     amd_or_nouveau_temp_c, apply_limits, apply_ryzenadj, apply_undervolt, cpu_temp_c, detect_capabilities, dgpu_suspended,
     find_executable, find_hwmon, intel_power_limits, keyboard_led_names, keyboard_zone_count, manual_fan_supported,
     note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv, read_pwm_percent, read_smi_line, read_text, smi_due,
-    write_gpu_mux, write_led_color, write_pwm, write_pwm_enable, write_sysfs, Nvml, NvidiaFields, PathBufRef, RaplSampler,
+    write_gpu_mux, write_led_color, write_pwm, write_pwm_enable, write_sysfs, Nvml, NvidiaFields, PathBufRef, PerKeyKeyboard, RaplSampler,
     SensorSampler, SmiBackoff,
 };
 
@@ -40,6 +43,9 @@ pub struct SysPlatform {
     allow_nvml: bool,
     nvidia_present: bool,
     intel: bool,
+    per_key: Option<Arc<PerKeyKeyboard>>,
+    /// The frame being put together for a per-key keyboard.
+    key_colors: Vec<RgbColor>,
     user_brightness: i32,
     idle_elapsed: f64,
     sensors: SensorSampler,
@@ -76,6 +82,8 @@ impl SysPlatform {
             allow_nvml: true,
             nvidia_present: Path::new("/sys/module/nvidia").exists(),
             intel: cpu_is_intel(Path::new("/proc/cpuinfo")),
+            per_key: None,
+            key_colors: Vec::new(),
             user_brightness: 255,
             idle_elapsed: -1.0,
             sensors: SensorSampler::default(),
@@ -89,6 +97,17 @@ impl SysPlatform {
 
     pub fn set_idle_elapsed(&mut self, seconds: f64) {
         self.idle_elapsed = seconds;
+    }
+
+    /// Light a per-key keyboard, if there is one, in place of the zone LEDs.
+    pub fn with_keyboard(mut self, keyboard: Arc<PerKeyKeyboard>) -> Self {
+        self.per_key = Some(keyboard);
+        self
+    }
+
+    fn per_key(&self) -> Option<(&PerKeyKeyboard, &[KeySpot])> {
+        let keyboard = self.per_key.as_deref()?;
+        Some((keyboard, keyboard.keys()?))
     }
 
     pub fn with_caches(mut self, gpu: Arc<crate::gpu::GpuMonitor>, profile: Arc<AtomicI32>) -> Self {
@@ -241,6 +260,17 @@ impl Platform for SysPlatform {
         write_pwm(self.hwmon().as_deref(), value)
     }
     fn keyboard_color(&mut self, zone: Option<i32>, red: u8, green: u8, blue: u8) -> HubResult<String> {
+        if let Some((_, keys)) = self.per_key() {
+            let count = keys.len();
+            self.key_colors.resize(count, RgbColor::new(0, 0, 0));
+            let color = RgbColor::new(red, green, blue);
+            match zone.map(usize::try_from) {
+                None => self.key_colors.fill(color),
+                Some(Ok(zone)) if zone < count => self.key_colors[zone] = color,
+                Some(_) => return Err(HubError::new("key out of range")),
+            }
+            return Ok("per-key".into());
+        }
         let leds = self.led(zone)?;
         let mut label = String::new();
         for led in leds {
@@ -250,6 +280,10 @@ impl Platform for SysPlatform {
     }
     fn keyboard_brightness(&mut self, level: i32) -> HubResult<String> {
         let level = level.clamp(0, 255);
+        if let Some((keyboard, _)) = self.per_key() {
+            keyboard.set_brightness(level as u8);
+            return Ok(format!("per-key brightness {level}"));
+        }
         // Off in firmware keeps the colours for the backlight key to bring back.
         let switch = self.kbd_platform.join("backlight_on");
         if level == 0 && switch.exists() {
@@ -266,13 +300,27 @@ impl Platform for SysPlatform {
         self.user_brightness = level.clamp(0, 255);
         self.keyboard_brightness(self.user_brightness)
     }
+    fn keyboard_frame_done(&mut self) {
+        if let Some((keyboard, _)) = self.per_key() { keyboard.set_colors(self.key_colors.clone()); }
+    }
+    fn keyboard_flush(&mut self) {
+        if let Some((keyboard, _)) = self.per_key()
+            && !keyboard.flush(Duration::from_secs(1)) {
+            log::warn!("[keyboard-rgb] the keyboard did not switch in time");
+        }
+    }
+    fn keyboard_keys(&self) -> &[KeySpot] {
+        self.per_key().map_or(&[], |(_, keys)| keys)
+    }
     fn zone_count(&self) -> i32 {
+        if let Some((_, keys)) = self.per_key() { return keys.len() as i32; }
         keyboard_zone_count(&self.kbd_platform, self.emulate_zones)
     }
     fn keyboard_white(&self) -> bool {
-        victus_hw::keyboard_white_only(&self.leds)
+        self.per_key().is_none() && victus_hw::keyboard_white_only(&self.leds)
     }
     fn keyboard_backlight(&self) -> Option<bool> {
+        if self.per_key().is_some() { return None; }
         read_text(&self.kbd_platform.join("backlight_on")).map(|text| text == "1")
     }
     fn display_lit(&self) -> Option<bool> {
@@ -378,7 +426,13 @@ impl Platform for SysPlatform {
         write_gpu_mux(&self.mux, mode)
     }
     fn capabilities(&self) -> Value {
-        detect_capabilities(&self.hwmon_class, &self.leds, &self.mux).to_value()
+        let mut value = detect_capabilities(&self.hwmon_class, &self.leds, &self.mux).to_value();
+        if let Some((_, keys)) = self.per_key() {
+            value["keyboard_lighting"] = true.into();
+            value["keyboard_white"] = false.into();
+            value["keyboard_keys"] = keys_to_value(keys);
+        }
+        value
     }
     fn idle_elapsed(&self) -> f64 {
         self.idle_elapsed

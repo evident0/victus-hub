@@ -453,3 +453,71 @@ fn power_sliders_show_saved_limits_not_the_range_floor() {
     assert_eq!(shown(&session.built.power.stapm), (42.0, 42.0), "a pending power edit was overwritten");
     quit(&session);
 }
+
+#[test]
+#[ignore = "requires a GTK display; run under Xvfb"]
+fn per_key_and_white_keyboards_show_only_what_they_can_do() {
+    gtk4::init().unwrap();
+    libadwaita::init().unwrap();
+    configure_font_rendering();
+    let app = libadwaita::Application::new(None, ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk4::gio::Cancellable>).unwrap();
+    let open = |model: Model| {
+        let model = Rc::new(RefCell::new(model));
+        let (_, wake) = UnixStream::pair().unwrap();
+        let session = build_ui(
+            &app, &model, &Arc::new(AtomicUsize::new(0)), &Arc::new(AtomicBool::new(true)),
+            &Arc::new(AtomicBool::new(false)), &Rc::new(RefCell::new(None)),
+            &Arc::new(Mutex::new(Vec::new())), &Arc::new(wake), &Rc::new(RefCell::new(None)),
+            &Arc::new((Mutex::new(0), Condvar::new())),
+        );
+        show_page(&session, 3);
+        settle_ui();
+        session
+    };
+
+    let mut model = Model::offline(1);
+    model.set_keys(victus_hw::sample_keys());
+    model.state.lighting.enabled = true;
+    model.state.lighting.zone_colors = ["#ff0000", "#00ff00", "#0000ff", "#ffffff"].map(str::to_owned).to_vec();
+    let session = open(model);
+    assert_eq!(session.built.keyboard.zone_buttons.len(), 1);
+    assert_eq!(session.window.width(), page_width(3));
+    let area = &session.built.keyboard.visual;
+    let (width, height) = (f64::from(area.width()), f64::from(area.height()));
+    let q = session.model.borrow().host.keys.iter().position(|key| key.label == "Q").unwrap();
+    let (x, y) = (0..height as i32).flat_map(|y| (0..width as i32).map(move |x| (f64::from(x), f64::from(y))))
+        .find(|(x, y)| paint::key_at(width, height, &session.model.borrow().host.keys, *x, *y) == Some(q)).unwrap();
+    super::keyboard::pick_key(&session, x, y);
+    session.built.keyboard.hex.set_text("FF8000");
+    session.built.keyboard.hex.emit_activate();
+    let colors = session.model.borrow().state.lighting.zone_colors.clone();
+    assert_eq!(colors.len(), 90);
+    assert_eq!(colors.iter().enumerate().filter(|(_, color)| *color == "#FF8000").map(|(index, _)| index).collect::<Vec<_>>(), [q]);
+    snapshot_ui(&session, "keyboard-per-key");
+    super::keyboard::pick_key(&session, x, y);
+    assert_eq!(session.zone_target.get(), -1);
+    session.model.borrow_mut().state.lighting.effect = "wave_rainbow".into();
+    refresh_view(&session);
+    snapshot_ui(&session, "keyboard-per-key-rainbow");
+    show_page(&session, 0);
+    snapshot_ui(&session, "home-per-key");
+    session.light_at.set(None);
+    quit(&session);
+
+    let mut model = Model::offline(1);
+    model.host.keyboard_white = true;
+    model.state.lighting.enabled = true;
+    model.state.lighting.effect = "breathing".into();
+    let session = open(model);
+    let page = &session.built.keyboard;
+    assert_eq!(page.effect_ids, ["off", "static"]);
+    assert!(!page.color_box.is_visible() && !page.zone_row.is_visible() && !page.speed_row.is_visible() && !page.color2_box.is_visible());
+    snapshot_ui(&session, "keyboard-white");
+    page.effect_buttons[0].emit_clicked();
+    assert!(!session.model.borrow().state.lighting.enabled);
+    page.effect_buttons[1].emit_clicked();
+    assert!(session.model.borrow().state.lighting.enabled);
+    session.light_at.set(None);
+    quit(&session);
+}
