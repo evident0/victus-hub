@@ -48,6 +48,9 @@ pub struct Runtime<P: Platform> {
     light_last_state_poll: f64,
     /// Readings in a row that disagree with what this daemon last set.
     light_key_readings: u8,
+    display_last_poll: f64,
+    display_seen_lit: bool,
+    display_dark: bool,
     #[cfg(test)]
     pub published: Vec<LightingSettings>,
     lighting_tx: Option<SyncSender<String>>,
@@ -83,6 +86,9 @@ impl<P: Platform> Runtime<P> {
             light_switched_at: 0.0,
             light_last_state_poll: 0.0,
             light_key_readings: 0,
+            display_last_poll: 0.0,
+            display_seen_lit: false,
+            display_dark: false,
             #[cfg(test)]
             published: Vec::new(),
             lighting_tx: None,
@@ -491,11 +497,23 @@ impl<P: Platform> Runtime<P> {
 
     pub fn lighting_interval(&self) -> f64 {
         let settings = self.shown_lighting(self.platform.zone_count().max(1));
-        if settings.enabled && effect_is_animated(&settings.effect) {
+        if settings.enabled && effect_is_animated(&settings.effect) && !self.display_dark {
             ANIM_INTERVAL_MS / 1000.0
         } else {
             STATIC_INTERVAL_MS / 1000.0
         }
+    }
+
+    /// Whether every display is off, so nobody is watching the keyboard. Some
+    /// drivers never report a lit display: believe "off" only from one that has
+    /// said "on" before, and not while somebody is typing.
+    fn update_display(&mut self, now: f64) {
+        if now - self.display_last_poll < 1.0 { return; }
+        self.display_last_poll = now;
+        let lit = self.platform.display_lit();
+        self.display_seen_lit |= lit == Some(true);
+        let typing = (0.0..3.0).contains(&self.platform.idle_elapsed());
+        self.display_dark = lit == Some(false) && self.display_seen_lit && !typing;
     }
 
     /// Notice the laptop's backlight key, which the firmware handles by itself.
@@ -548,7 +566,10 @@ impl<P: Platform> Runtime<P> {
         let dt = (now - self.light_last_anim).max(0.0);
         self.light_last_anim = now;
         let animated = settings.enabled && effect_is_animated(&settings.effect);
-        if animated {
+        if animated { self.update_display(now); } else { self.display_dark = false; }
+        if animated && self.display_dark {
+            // Hold the last frame, and go on from it when a display is lit.
+        } else if animated {
             self.light_anim_step += step_increment(settings.speed, dt);
         } else {
             self.light_anim_step = 0.0;
@@ -593,6 +614,7 @@ impl<P: Platform> Runtime<P> {
                 self.light_last_brightness = None;
             }
         }
+        if self.display_dark && self.light_backlight_on == Some(true) { return; }
         let frames = lighting_frames(&settings, zones, self.light_anim_step);
         let min_interval = if animated { 0.050 } else { 0.200 };
         if zones <= 1 {

@@ -240,3 +240,45 @@ fn idle_dimming_is_not_mistaken_for_the_backlight_key() {
     assert_eq!(runtime.platform.backlight, Some(true));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn effects_hold_still_while_every_display_is_off() {
+    let dir = offline_scratch("display-off");
+    let mut runtime = runtime(&dir);
+    runtime.set_lighting(LightingSettings { effect: "cycle".into(), ..LightingSettings::default() });
+    runtime.platform.idle = 100.0;
+
+    // A driver that has only ever said "off" is not believed.
+    runtime.platform.display = Some(false);
+    run_lighting(&mut runtime, 10.0, 2.0);
+    assert!(!run_lighting(&mut runtime, 12.0, 2.0).is_empty());
+
+    runtime.platform.display = Some(true);
+    run_lighting(&mut runtime, 14.0, 2.0);
+    runtime.platform.display = Some(false);
+    run_lighting(&mut runtime, 16.0, 1.2);
+    let step = runtime.light_anim_step;
+    assert!(run_lighting(&mut runtime, 18.0, 20.0).is_empty());
+    assert_eq!(runtime.lighting_interval(), STATIC_INTERVAL_MS / 1000.0);
+    assert!(runtime.snapshot().lighting.enabled);
+
+    // Typing means somebody is there, whatever the driver says.
+    runtime.platform.idle = 0.5;
+    assert!(!run_lighting(&mut runtime, 40.0, 2.0).is_empty());
+    runtime.platform.idle = 100.0;
+    run_lighting(&mut runtime, 42.0, 2.0);
+    assert!(run_lighting(&mut runtime, 44.0, 5.0).is_empty());
+
+    // Lit again: the effect goes on from where it stopped, without a jump.
+    runtime.platform.display = Some(true);
+    assert!(!run_lighting(&mut runtime, 50.0, 2.0).is_empty());
+    assert!(runtime.light_anim_step - step < step_increment(50, 8.0));
+
+    // A static colour set while the display is off is still written.
+    runtime.platform.display = Some(false);
+    run_lighting(&mut runtime, 52.0, 3.0);
+    runtime.set_lighting(LightingSettings { color: "#010203".into(), ..LightingSettings::default() });
+    let log = run_lighting(&mut runtime, 55.0, 1.0);
+    assert!(log.contains(&"color Some(0) 1 2 3".to_owned()), "{log:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

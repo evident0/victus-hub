@@ -141,3 +141,26 @@ fn a_white_backlight_is_switched_without_colour_writes() {
     assert!(!keyboard_white_only(&leds));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_display_counts_as_lit_only_when_connected_and_on() {
+    let root = offline_scratch("drm");
+    let connector = |name: &str, status: &str, dpms: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("status"), format!("{status}\n")).unwrap();
+        fs::write(path.join("dpms"), format!("{dpms}\n")).unwrap();
+    };
+    assert_eq!(display_lit(&root.join("missing")), None);
+    fs::create_dir_all(root.join("card1")).unwrap();
+    // The virtual writeback connector is always "On".
+    connector("card1-Writeback-1", "unknown", "On");
+    connector("card1-DP-1", "disconnected", "Off");
+    assert_eq!(display_lit(&root), None);
+    connector("card1-eDP-1", "connected", "Off");
+    assert_eq!(display_lit(&root), Some(false));
+    // Lid shut, external monitor in use.
+    connector("card2-HDMI-A-1", "connected", "On");
+    assert_eq!(display_lit(&root), Some(true));
+    let _ = fs::remove_dir_all(root);
+}

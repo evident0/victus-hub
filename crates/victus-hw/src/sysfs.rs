@@ -115,6 +115,23 @@ pub fn keyboard_white_only(leds: &Path) -> bool {
     led.join("brightness").exists() && !led.join("multi_intensity").exists()
 }
 
+/// Whether any connected display is lit, from `/sys/class/drm`. `None` when no
+/// connector is connected, which says nothing. The files hold the kernel's last
+/// known state, so reading them wakes neither a display nor a GPU.
+pub fn display_lit(drm: &Path) -> Option<bool> {
+    let mut lit = None;
+    for entry in fs::read_dir(drm).ok()?.flatten() {
+        let connector = entry.path();
+        if read_text(&connector.join("status")).as_deref() != Some("connected") { continue; }
+        match read_text(&connector.join("dpms")).as_deref() {
+            Some("On") => return Some(true),
+            Some(_) => lit = Some(false),
+            None => {}
+        }
+    }
+    lit
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpuMuxMode {
     pub name: String,

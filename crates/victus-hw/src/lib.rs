@@ -23,7 +23,7 @@ pub use rapl::RaplSampler;
 pub use sensors::{cpu_temp_c, dgpu_suspended, SensorSampler};
 pub use undervolt::apply_undervolt;
 pub use sysfs::{
-    detect_capabilities, find_hwmon, keyboard_led_names, keyboard_lighting_supported, keyboard_white_only,
+    detect_capabilities, display_lit, find_hwmon, keyboard_led_names, keyboard_lighting_supported, keyboard_white_only,
     keyboard_zone_count, manual_fan_supported, read_gpu_mux, read_int, read_pwm_percent, read_text, write_gpu_mux, write_led_color,
     write_pwm, write_pwm_enable, write_sysfs, GpuMuxState, HardwareCapabilities,
 };

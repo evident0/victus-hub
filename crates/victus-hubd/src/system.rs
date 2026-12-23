@@ -275,6 +275,9 @@ impl Platform for SysPlatform {
     fn keyboard_backlight(&self) -> Option<bool> {
         read_text(&self.kbd_platform.join("backlight_on")).map(|text| text == "1")
     }
+    fn display_lit(&self) -> Option<bool> {
+        victus_hw::display_lit(Path::new("/sys/class/drm"))
+    }
     fn manual_fan(&self) -> bool {
         manual_fan_supported(self.hwmon().as_deref())
     }

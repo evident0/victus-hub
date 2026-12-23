@@ -15,6 +15,8 @@ pub trait Platform: Send {
     /// Whether the firmware has the backlight on. The laptop's own backlight
     /// key changes this without telling anyone. `None` where it cannot be read.
     fn keyboard_backlight(&self) -> Option<bool> { None }
+    /// Whether a display is lit. `None` when that is unknown.
+    fn display_lit(&self) -> Option<bool> { None }
     fn manual_fan(&self) -> bool;
     fn pwm_percent(&self) -> Option<f64>;
     fn temps(&mut self, disable_nvidia: bool) -> HubResult<(Option<f64>, Option<f64>)>;
@@ -58,6 +60,7 @@ pub struct FakePlatform {
     pub white: bool,
     /// The firmware's on/off state, for keyboards that report one.
     pub backlight: Option<bool>,
+    pub display: Option<bool>,
 }
 
 impl Default for FakePlatform {
@@ -80,6 +83,7 @@ impl Default for FakePlatform {
             gpu_asleep: false,
             white: false,
             backlight: None,
+            display: None,
         }
     }
 }
@@ -119,6 +123,9 @@ impl Platform for FakePlatform {
     }
     fn keyboard_backlight(&self) -> Option<bool> {
         self.backlight
+    }
+    fn display_lit(&self) -> Option<bool> {
+        self.display
     }
     fn manual_fan(&self) -> bool {
         self.manual
