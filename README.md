@@ -39,6 +39,8 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   (`sudo modprobe msr`) and unlocked firmware voltage control. Apply errors
   are shown in the panel; successful offsets are saved but only applied on
   clicking **Apply undervolt**. Set both offsets to 0 mV to reset them.
+  They are written again after sleep, but never at startup, so that offsets
+  which crash the laptop are gone after a restart.
 - **Sensors** — live CPU/GPU temperatures, fan RPM, power draw, and
   utilization.
 - **Keyboard control shortcuts** Keyboard shortcuts for lighting and performance mode. 

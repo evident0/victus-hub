@@ -33,6 +33,9 @@ pub struct Runtime<P: Platform> {
     profile: Option<i32>,
     on_battery: Option<bool>,
     last_power_apply: f64,
+    /// The undervolt in effect, core and cache. Never saved: after a crash it
+    /// caused, the next start must not bring it back.
+    undervolt: (i32, i32),
     suspended: bool,
     light_last_send: f64,
     light_last_color: Option<RgbColor>,
@@ -75,6 +78,7 @@ impl<P: Platform> Runtime<P> {
             profile: None,
             on_battery: None,
             last_power_apply: 0.0,
+            undervolt: (0, 0),
             suspended: false,
             light_last_send: 0.0,
             light_last_color: None,
@@ -348,6 +352,17 @@ impl<P: Platform> Runtime<P> {
                 log::error!("resume: cpu frequency restore failed: {error}");
             }
         }
+        // Firmware may set the voltage back to stock while asleep.
+        if self.undervolt != (0, 0) {
+            if let Err(error) = self.platform.intel_undervolt(self.undervolt.0, self.undervolt.1) {
+                log::error!("resume: undervolt restore failed: {error}");
+            }
+        }
+    }
+
+    /// Offsets that were written to the CPU just now.
+    pub fn note_undervolt(&mut self, core: i32, cache: i32) {
+        self.undervolt = (core, cache);
     }
 
     pub fn maybe_apply_power(&mut self, now: f64) {

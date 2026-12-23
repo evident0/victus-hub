@@ -72,7 +72,9 @@ fn handle<P: Platform>(runtime: &mut Runtime<P>, peer: &Peer, prefix: &str, body
         "intel-undervolt\t" => {
             let values = parse_ints(body, 2, "expected 2 integers (core, cache in mV)")?;
             validate_undervolt(values[0], values[1])?;
-            Ok(ok(&runtime.platform.intel_undervolt(values[0], values[1])?))
+            let message = runtime.platform.intel_undervolt(values[0], values[1])?;
+            runtime.note_undervolt(values[0], values[1]);
+            Ok(ok(&message))
         }
         "cpu-frequency-limits\t" => {
             let values = parse_ints(body, 2, "expected 2 integers (minimum, maximum in kHz)")?;
@@ -166,14 +168,22 @@ pub fn dispatch_with_workers<P: Platform>(
                 runtime.lock().expect("runtime lock").remember_cpu_frequency(limits);
                 Ok(Some(ok("cpu-frequency-config")))
             }
-            "power-limits\t" | "intel-power-limits\t" | "intel-undervolt\t" | "cpu-frequency-limits\t" => {
+            "intel-undervolt\t" => {
+                let values = parse_ints(body, 2, "expected 2 integers (core, cache in mV)")?;
+                validate_undervolt(values[0], values[1])?;
+                let mut worker = commands.lock().expect("command worker");
+                let message = worker.intel_undervolt(values[0], values[1])?;
+                runtime.lock().expect("runtime lock").note_undervolt(values[0], values[1]);
+                Ok(Some(ok(&message)))
+            }
+            "power-limits\t" | "intel-power-limits\t" | "cpu-frequency-limits\t" => {
                 let mut worker = commands.lock().expect("command worker");
                 let count = if prefix == "power-limits\t" { 4 } else { 2 };
                 let values = parse_ints(body, count, "invalid hardware arguments")?;
                 let message = match prefix {
                     "power-limits\t" => { validate_ryzenadj(values[0], values[1], values[2], values[3])?; worker.ryzenadj(values[0], values[1], values[2], values[3])? }
                     "intel-power-limits\t" => { validate_intel_power(values[0], values[1])?; worker.intel_power(values[0], values[1])? }
-                    "intel-undervolt\t" => { validate_undervolt(values[0], values[1])?; worker.intel_undervolt(values[0], values[1])? }
+
                     _ => { validate_frequency(values[0], values[1])?; worker.cpu_frequency(values[0], values[1])? }
                 };
                 Ok(Some(ok(&message)))

@@ -361,3 +361,21 @@ fn a_per_key_keyboard_gets_whole_frames_and_is_dark_before_sleep() {
     assert_eq!(log[log.len() - 2..], ["brightness 0", "flush"]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn an_undervolt_comes_back_after_sleep_but_not_after_a_restart() {
+    let dir = offline_scratch("undervolt-resume");
+    let mut runtime = runtime(&dir);
+    let undervolts = |runtime: &Runtime<FakePlatform>| runtime.platform.log.iter().filter(|line| line.starts_with("undervolt")).count();
+    runtime.prepare_sleep();
+    runtime.resume();
+    assert_eq!(undervolts(&runtime), 0);
+    let peer = crate::auth::Peer { uid: 0, pid: 1, authorized: true };
+    assert!(crate::dispatch::dispatch(&mut runtime, &peer, "intel-undervolt\t-40\t-30").starts_with("OK"));
+    runtime.prepare_sleep();
+    runtime.resume();
+    assert_eq!(undervolts(&runtime), 2);
+    assert!(runtime.platform.log.contains(&"undervolt -40 -30".to_owned()));
+    assert!(!victus_core::state_to_value(&runtime.snapshot()).to_string().contains("undervolt"));
+    let _ = std::fs::remove_dir_all(dir);
+}
