@@ -29,6 +29,8 @@ pub trait Platform: Send {
     fn idle_elapsed(&self) -> f64;
     fn release_gpu(&mut self) {}
     fn gpu_policy(&self, _fan: bool, _disabled: bool, _suspended: bool) {}
+    /// The dGPU is runtime-suspended, or its queries are switched off.
+    fn gpu_asleep(&self, disable_nvidia: bool) -> bool { disable_nvidia }
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +49,7 @@ pub struct FakePlatform {
     pub sensors_snap: SensorSnapshot,
     pub power: CpuPowerSample,
     pub opened_msr: bool,
+    pub gpu_asleep: bool,
 }
 
 impl Default for FakePlatform {
@@ -66,6 +69,7 @@ impl Default for FakePlatform {
             sensors_snap: SensorSnapshot::default(),
             power: CpuPowerSample::Sampling { source: "scratch".into() },
             opened_msr: false,
+            gpu_asleep: false,
         }
     }
 }
@@ -159,5 +163,8 @@ impl Platform for FakePlatform {
     }
     fn idle_elapsed(&self) -> f64 {
         self.idle
+    }
+    fn gpu_asleep(&self, disable_nvidia: bool) -> bool {
+        disable_nvidia || self.gpu_asleep
     }
 }

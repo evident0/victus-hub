@@ -406,6 +406,14 @@ impl LoopState {
         self.curve_signature = Some(signature);
     }
 
+    /// Drop everything learned from the GPU sensor. A sleeping GPU is cool, and
+    /// its last reading would otherwise hold the fans up until it wakes.
+    pub fn forget_gpu(&mut self) {
+        self.ema_gpu = None;
+        self.gpu_demand = None;
+        self.gpu_overheating = false;
+    }
+
     pub fn on_suspend(&mut self) {
         self.last_written_pct = None;
         self.was_custom = false;
@@ -520,6 +528,11 @@ pub trait FanIo {
     fn request_pwm(&mut self, pwm: i32) -> HubResult<()>;
     fn read_pwm_pct(&mut self) -> Option<f64>;
     fn is_suspended(&self) -> bool;
+    /// The GPU is known to be powered down (or is deliberately not queried),
+    /// as opposed to a sensor that failed to answer.
+    fn gpu_asleep(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Default)]
@@ -550,6 +563,10 @@ impl FanController {
             Ok(temps) => temps,
             Err(_) => return,
         };
+        // A failed read keeps the last value, which errs towards cooling.
+        if gpu_sample.is_none() && io.gpu_asleep() {
+            self.state.forget_gpu();
+        }
         let raw_profile = io.profile().or(None);
         let profile_idx = profile_index(raw_profile);
         if !self.logged_init {

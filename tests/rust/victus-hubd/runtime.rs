@@ -100,3 +100,37 @@ fn initialized_daemon_does_not_reread_desktop_config() {
     assert!(!runtime.snapshot().fan.custom_enabled);
     assert!(runtime.platform.log.is_empty());
 }
+
+#[test]
+fn a_sleeping_gpu_stops_holding_the_fan_curve() {
+    let dir = offline_scratch("gpu-asleep");
+    let mut runtime = runtime(&dir);
+    runtime.set_fan_config(FanConfig { custom_enabled: true, ..FanConfig::default() });
+    runtime.platform.temps = (Some(45.0), Some(97.0));
+    for tick in 0..30 {
+        runtime.fan_poll(f64::from(tick));
+    }
+    let hot = runtime.fan.state.last_written_pct.expect("curve wrote a speed");
+    assert!(runtime.fan.state.gpu_overheating);
+
+    // The sensor only failed to answer: keep cooling for the last reading.
+    runtime.platform.temps = (Some(45.0), None);
+    runtime.fan_poll(30.0);
+    assert_eq!(runtime.fan.state.last_written_pct, Some(hot));
+
+    // The card is in D3: only the CPU drives the fans once the overheat cooldown ends.
+    runtime.platform.gpu_asleep = true;
+    runtime.fan_poll(31.0);
+    assert_eq!((runtime.fan.state.ema_gpu, runtime.fan.state.gpu_demand), (None, None));
+    runtime.fan_poll(31.0 + 11.0);
+    let cpu_only = runtime.fan.state.cpu_demand.expect("CPU demand");
+    assert_eq!(runtime.fan.state.last_written_pct, Some(cpu_only));
+    assert!(cpu_only < hot, "{cpu_only} < {hot}");
+
+    // Awake again: the next reading counts at once, with no stale history.
+    runtime.platform.gpu_asleep = false;
+    runtime.platform.temps = (Some(45.0), Some(70.0));
+    runtime.fan_poll(200.0);
+    assert_eq!(runtime.fan.state.ema_gpu, Some(70.0));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -601,6 +601,9 @@ impl<P: Platform> FanIo for FanBridge<'_, P> {
     fn is_suspended(&self) -> bool {
         self.suspended
     }
+    fn gpu_asleep(&self) -> bool {
+        self.platform.gpu_asleep(self.disable_nvidia)
+    }
 }
 
 #[cfg(test)]

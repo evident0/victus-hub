@@ -363,6 +363,9 @@ impl Platform for SysPlatform {
     fn release_gpu(&mut self) {
         self.try_release_gpu();
     }
+    fn gpu_asleep(&self, disable_nvidia: bool) -> bool {
+        self.nvidia_present && (disable_nvidia || dgpu_suspended(self.dgpu_status.as_deref()))
+    }
     fn gpu_policy(&self, fan: bool, disabled: bool, suspended: bool) {
         if let Some(monitor) = &self.gpu_monitor { monitor.policy(fan, disabled, suspended); }
     }
