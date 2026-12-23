@@ -157,6 +157,10 @@ struct hp_wmi_fan_profile_params {
 struct hp_wmi_board_params {
 	const struct thermal_profile_params *thermal_profile;
 	const struct hp_wmi_fan_profile_params *fan_profile;
+	/* GPU power follows the 0x1A mode; the 0x22 command must not be sent. */
+	bool firmware_gpu_power;
+	/* 0x29 takes the "default" value literally and caps the CPU at 0 W. */
+	bool keep_cpu_power_limits;
 };
 
 static int hp_wmi_get_fan_speed_victus_s(int fan);
@@ -194,6 +198,23 @@ static const struct hp_wmi_board_params omen_v1_no_ec_board_params = {
 static const struct hp_wmi_board_params omen_v1_unknown_ec_board_params = {
 	.thermal_profile	= &omen_v1_unknown_ec_thermal_params,
 	.fan_profile		= &victus_s_fan_profile_params,
+};
+
+/*
+ * 8C2F: a 0x22 write leaves the GPU capped until the next cold boot, because
+ * later mode changes do not undo it (Ohman PR #187). HP's own software never
+ * sends the command there.
+ */
+static const struct hp_wmi_board_params victus_s_firmware_gpu_board_params = {
+	.thermal_profile	= &victus_s_thermal_params,
+	.fan_profile		= &victus_s_fan_profile_params,
+	.firmware_gpu_power	= true,
+};
+
+static const struct hp_wmi_board_params omen_8f21_board_params = {
+	.thermal_profile	= &omen_v1_unknown_ec_thermal_params,
+	.fan_profile		= &victus_s_fan_profile_params,
+	.keep_cpu_power_limits	= true,
 };
 
 /* #238: 878A rejects 0x2e and its fan reads can lock the EC at boot.
@@ -255,10 +276,10 @@ static const char * const omen_timed_thermal_profile_boards[] = {
 	"8BAD",
 };
 
-/* DMI Board names of Victus 16-d laptops */
+/* DMI Board names of Victus 16-d and 16-e laptops */
 static const char * const victus_thermal_profile_boards[] = {
-	"88F8",
-	"8A25",
+	"88EE", "88F8", "88F9",
+	"8A25", "8A26",
 };
 
 /* DMI board-specific feature data for Omen and Victus laptops. */
@@ -322,9 +343,9 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
-		/* 8A50: OMEN by HP Gaming Laptop 16-n0xxx */
+		/* 8A50: Victus by HP Gaming Laptop 15-fa0xxx, thermal policy v0 */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8A50") },
-		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BAA") },
@@ -400,6 +421,21 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		.driver_data = (void *)&victus_s_board_params,
 	},
 	{
+		/* 8C2E: Victus by HP Gaming Laptop 15-fa1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C2E") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
+		/* 8C2F: Victus by HP Gaming Laptop 15-fb2xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C2F") },
+		.driver_data = (void *)&victus_s_firmware_gpu_board_params,
+	},
+	{
+		/* 8C30: Victus by HP Gaming Laptop 15-fb1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C30") },
+		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
 		/* 8C3F: Victus by HP Gaming Laptop 15-fa1xxx */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C3F") },
 		.driver_data = (void *)&victus_s_board_params,
@@ -438,6 +474,16 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C9C") },
 		.driver_data = (void *)&victus_s_board_params,
+	},
+	{
+		/* 8C9D: Victus by HP Gaming Laptop 16-s1xxx, thermal policy v1 */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C9D") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8CC0: OMEN Gaming Laptop 16-ae0xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8CC0") },
+		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
 	},
 	{
 		/* 8D07: Victus by HP Gaming Laptop 15-fb2xxx */
@@ -535,6 +581,11 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
 		/* 8EEF: OMEN HyperX Gaming Laptop 15/16 */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8EEF") },
 		.driver_data = (void *)&omen_v1_unknown_ec_board_params,
+	},
+	{
+		/* 8F21: HyperX OMEN Gaming Laptop 16-ap1xxx */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8F21") },
+		.driver_data = (void *)&omen_8f21_board_params,
 	},
 	{},
 };
@@ -2328,8 +2379,12 @@ static int victus_s_gpu_thermal_profile_set(bool ctgp_enable,
 					       &current_ppab_state,
 					       &current_dstate,
 					       &current_gpu_slowdown_temp);
-	if (ret < 0) {
-		pr_warn("GPU modes not updated, unable to get slowdown temp\n");
+	if (ret) {
+		/*
+		 * A positive status (8A50 has no GPU power control) leaves the
+		 * slowdown temperature unset. Never write that back.
+		 */
+		pr_warn_once("GPU modes not updated, unable to get slowdown temp (%d)\n", ret);
 		return ret;
 	}
 
@@ -2469,6 +2524,9 @@ static int platform_profile_victus_s_set_ec(enum platform_profile_option profile
 		pr_err("Failed to set platform profile %d: %d\n", profile, err);
 		return err;
 	}
+
+	if (active_board_params->firmware_gpu_power)
+		return 0;
 
 	err = victus_s_gpu_thermal_profile_set(gpu_ctgp_enable,
 					       gpu_ppab_enable,
@@ -2622,7 +2680,8 @@ static int victus_s_powersource_event(struct notifier_block *nb,
 	 * Seen on HP 16-s1034nf (board 8C9C) with F.11 and F.13 BIOS versions.
 	 */
 
-	if (actual_profile == PLATFORM_PROFILE_PERFORMANCE) {
+	if (actual_profile == PLATFORM_PROFILE_PERFORMANCE &&
+	    !active_board_params->keep_cpu_power_limits) {
 		pr_debug("Triggering CPU PL1/PL2 actualization\n");
 		err = victus_s_set_cpu_pl1_pl2(HP_POWER_LIMIT_DEFAULT,
 					       HP_POWER_LIMIT_DEFAULT);
