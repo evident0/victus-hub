@@ -77,9 +77,52 @@ static int color(int zone, int r, int g, int b, int brightness)
 }
 "#;
 
-fn functions() -> String {
+fn source() -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernel/hp-kbd-rgb/hp-kbd-rgb.c");
-    let source = std::fs::read_to_string(path).unwrap();
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn standard_layout_boards_are_told_apart_by_their_answers() {
+    let classify = extract_function(&source(), "hp_kbd_classify_standard");
+    run_c(&format!("{}{classify}{}", r#"
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+typedef uint8_t u8;
+#define HP_COLOR_TABLE_PADDING 25
+#define HP_MAX_KBD_ZONES 4
+static void *memchr_inv(const void *start, int c, size_t bytes)
+{ const u8 *p = start; for (; bytes--; p++) if (*p != c) return (void *)p; return NULL; }
+"#, r#"
+int main(void)
+{
+    u8 t[128] = {0};
+    /* 88F8, 8BB1, 8DCD, 8A26: support 01 00, an empty table. */
+    assert(hp_kbd_classify_standard((u8[]){1, 0}, t, 0xE4) == 0);
+    /* 878A, 88ED, 8E10, 8E5C, 8DD0: support 06. */
+    assert(hp_kbd_classify_standard((u8[]){6, 0}, t, 0x64) == 0);
+    /* White firmware may refuse the colour table altogether. */
+    assert(hp_kbd_classify_standard((u8[]){1, 0}, NULL, 0x64) == 0);
+    /* 8BA9: type 0 with four real zones, even while they are black. */
+    t[0] = 3;
+    assert(hp_kbd_classify_standard((u8[]){7, 0x3D}, t, 0xE4) == 4);
+    t[25] = 255;
+    assert(hp_kbd_classify_standard((u8[]){7, 0x3D}, t, 0x64) == 4);
+    /* Only zeros: no lighting. */
+    memset(t, 0, sizeof(t));
+    assert(hp_kbd_classify_standard((u8[]){0, 0}, t, 0) == -ENODEV);
+    assert(hp_kbd_classify_standard((u8[]){0, 0}, NULL, 0) == -ENODEV);
+    return 0;
+}
+"#));
+}
+
+fn functions() -> String {
+    let source = source();
     ["hp_kbd_backlight_get_color_table", "hp_kbd_backlight_paint", "hp_kbd_backlight_is_on", "hp_kbd_backlight_set_on",
      "hp_led_get_priv", "hp_kbd_set_brightness"].map(|name| extract_function(&source, name)).join("\n")
 }

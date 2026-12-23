@@ -422,7 +422,12 @@ impl<P: Platform> Runtime<P> {
     }
 
     fn step_brightness(&mut self, direction: i32) {
-        self.state.lighting = step_brightness_settings(&self.state.lighting, direction);
+        if self.platform.keyboard_white() {
+            self.state.lighting.enabled = direction > 0;
+            if direction > 0 { self.state.lighting.brightness = 255; }
+        } else {
+            self.state.lighting = step_brightness_settings(&self.state.lighting, direction);
+        }
         let settings = self.state.lighting.clone();
         self.persist();
         self.invalidate_lighting(true);
@@ -430,8 +435,12 @@ impl<P: Platform> Runtime<P> {
     }
 
     fn step_effect(&mut self, direction: i32) {
-        let zones = self.platform.zone_count().max(1);
-        self.state.lighting = step_effect_settings(&self.state.lighting, direction, zones);
+        if self.platform.keyboard_white() {
+            self.state.lighting.enabled = !self.state.lighting.enabled;
+        } else {
+            let zones = self.platform.zone_count().max(1);
+            self.state.lighting = step_effect_settings(&self.state.lighting, direction, zones);
+        }
         let settings = self.state.lighting.clone();
         self.persist();
         self.light_anim_step = 0.0;
@@ -448,9 +457,19 @@ impl<P: Platform> Runtime<P> {
         }
     }
 
+    /// The saved settings as this keyboard can show them. A white backlight is
+    /// on or off: an effect on it would only be a stream of useless writes.
+    fn shown_lighting(&self, zones: i32) -> LightingSettings {
+        let mut settings = normalize_lighting_settings(&self.state.lighting, zones);
+        if self.platform.keyboard_white() {
+            settings.effect = "static".into();
+            settings.brightness = if settings.brightness > 0 { 255 } else { 0 };
+        }
+        settings
+    }
+
     pub fn lighting_interval(&self) -> f64 {
-        let zones = self.platform.zone_count().max(1);
-        let settings = normalize_lighting_settings(&self.state.lighting, zones);
+        let settings = self.shown_lighting(self.platform.zone_count().max(1));
         if settings.enabled && effect_is_animated(&settings.effect) {
             ANIM_INTERVAL_MS / 1000.0
         } else {
@@ -463,7 +482,7 @@ impl<P: Platform> Runtime<P> {
             return;
         }
         let zones = self.platform.zone_count().max(1);
-        let settings = normalize_lighting_settings(&self.state.lighting, zones);
+        let settings = self.shown_lighting(zones);
         let dt = (now - self.light_last_anim).max(0.0);
         self.light_last_anim = now;
         let animated = settings.enabled && effect_is_animated(&settings.effect);

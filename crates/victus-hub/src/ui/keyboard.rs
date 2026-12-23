@@ -166,6 +166,7 @@ fn select_effect(session: &Session, id: &str) {
         let mut model = session.model.borrow_mut();
         model.state.lighting.enabled = id != "off";
         if id != "off" { id.clone_into(&mut model.state.lighting.effect); }
+        if model.host.keyboard_white { model.state.lighting.brightness = 255; }
     }
     schedule(session, true);
     refresh_view(session);
@@ -214,7 +215,11 @@ fn assign_color(model: &mut Model, target: i32, hex: String) {
 
 pub(super) fn paint_keys(session: &Session, cr: &gtk4::cairo::Context, width: i32, height: i32, compact: bool) {
     let model = session.model.borrow();
-    let settings = normalize_lighting_settings(&model.state.lighting, model.zones);
+    let mut settings = normalize_lighting_settings(&model.state.lighting, model.zones);
+    if model.host.keyboard_white {
+        settings.effect = "static".into();
+        settings.color = "#e8e8e8".into();
+    }
     let frames = lighting_frames(&settings, model.zones, session.anim.get());
     let zones = model.zones;
     let enabled = settings.enabled;

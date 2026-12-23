@@ -459,7 +459,7 @@ pub(super) fn arm_tick(session: &Session) {
     if session.stop.load(Ordering::Relaxed) { return; }
     let model = session.model.borrow();
     let animated = session.visible.load(Ordering::Relaxed) && matches!(model.page, 0 | 3)
-        && model.state.lighting.enabled && effect_is_animated(&model.state.lighting.effect);
+        && model.state.lighting.enabled && !model.host.keyboard_white && effect_is_animated(&model.state.lighting.effect);
     let preview = model.offline && session.charts.has_visible();
     drop(model);
     let delay = if animated || session.light_at.get().is_some() || session.fan_at.get().is_some() { Duration::from_millis(50) }

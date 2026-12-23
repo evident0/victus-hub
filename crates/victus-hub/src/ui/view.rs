@@ -188,7 +188,7 @@ pub(super) fn note_save(session: &Session, saved: Result<(), String>) {
 pub(super) fn tick_animation(session: &Session) {
     let (enabled, effect, speed) = {
         let model = session.model.borrow();
-        (model.state.lighting.enabled, model.state.lighting.effect.clone(), model.state.lighting.speed)
+        (model.state.lighting.enabled && !model.host.keyboard_white, model.state.lighting.effect.clone(), model.state.lighting.speed)
     };
     if matches!(session.page.load(Ordering::Relaxed), 0 | 3) && enabled && effect_is_animated(&effect) {
         session.anim.set(session.anim.get() + step_increment(speed, 0.05));
@@ -236,7 +236,10 @@ pub(super) fn refresh_view(session: &Session) {
     session.built.fans.info.set_visible(mode != FanMode::Custom);
     widgets::mark(&[session.built.fans.cpu_link.clone(), session.built.fans.gpu_link.clone()], Some(usize::from(!session.curve_cpu.get())));
     widgets::mark(&session.built.home.mux_buttons, mux_index);
-    let effect_index = if enabled {
+    let white = session.model.borrow().host.keyboard_white;
+    let effect_index = if enabled && white {
+        Some(1)
+    } else if enabled {
         session.built.keyboard.effect_ids.iter().position(|id| id == &effect)
     } else {
         Some(0)
@@ -248,17 +251,19 @@ pub(super) fn refresh_view(session: &Session) {
         usize::try_from(session.zone_target.get()).ok()
     };
     widgets::mark(&session.built.keyboard.zone_buttons, zone_index);
-    let animated = enabled && effect_is_animated(&effect);
-    session.built.keyboard.color_box.set_visible(enabled && !ignores_color(&effect));
+    let animated = enabled && !white && effect_is_animated(&effect);
+    session.built.keyboard.color_box.set_visible(enabled && !white && !ignores_color(&effect));
     session.built.keyboard.zone_row.set_visible(enabled && !ignores_color(&effect) && session.model.borrow().zones > 1);
     let zones = session.model.borrow().zones;
-    let head = if enabled {
+    let head = if white {
+        format!("White backlight · {}", if enabled { "on" } else { "off" })
+    } else if enabled {
         format!("{zones} zone{} · {}", if zones == 1 { "" } else { "s" }, effect.replace('_', " "))
     } else {
         "off".into()
     };
     session.built.keyboard.head_status.set_text(&head);
-    session.built.keyboard.color2_box.set_visible(enabled && needs_color2(&effect));
+    session.built.keyboard.color2_box.set_visible(enabled && !white && needs_color2(&effect));
     session.built.keyboard.speed_row.set_visible(animated);
     if session.accent_profile.get() != Some(profile) {
         let color = accent_hex(profile);

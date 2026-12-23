@@ -20,6 +20,7 @@
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/timekeeping.h>
 #include <linux/types.h>
 #include <linux/wmi.h>
@@ -48,7 +49,7 @@ MODULE_LICENSE("GPL");
 
 
 enum hp_keyboard_type {
-	HP_KEYBOARD_TYPE_NOBACKLIGHT = 0x0,
+	HP_KEYBOARD_TYPE_STANDARD = 0x0,
 	HP_KEYBOARD_TYPE_FOURZONE_WITH_NUMPAD = 0x1,
 	HP_KEYBOARD_TYPE_FOURZONE_WITHOUT_NUMPAD = 0x2,
 	HP_KEYBOARD_TYPE_RGB_PER_KEY = 0x3,
@@ -61,6 +62,7 @@ enum hp_wmi_gm_commandtype {
 };
 
 enum hp_wmi_backlight_commandtype {
+	HPWMI_BACKLIGHT_SUPPORT_QUERY = 0x01,
 	HPWMI_BACKLIGHT_COLOR_GET_QUERY = 0x02,
 	HPWMI_BACKLIGHT_COLOR_SET_QUERY = 0x03,
 	HPWMI_BACKLIGHT_BRIGHTNESS_GET_QUERY = 0x04,
@@ -99,6 +101,7 @@ struct hp_kbd_rgb_state {
 	struct mc_subled subleds[HP_MAX_KBD_ZONES][3];
 	u8 keyboard_type;
 	unsigned int zone_count;
+	struct led_classdev white;
 };
 
 static DEFINE_MUTEX(hp_kbd_wmi_mutex);
@@ -325,6 +328,14 @@ static int hp_kbd_set_brightness(struct led_classdev *led_cdev,
 	return 0;
 }
 
+static int hp_kbd_white_set_brightness(struct led_classdev *led_cdev,
+				       enum led_brightness brightness)
+{
+	guard(mutex)(&hp_kbd_state_lock);
+
+	return hp_kbd_backlight_set_on(brightness != LED_OFF);
+}
+
 static ssize_t keyboard_type_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
 {
@@ -400,6 +411,75 @@ static int hp_kbd_rgb_register_zone(struct device *dev, unsigned int zone,
 	return 0;
 }
 
+/*
+ * Keyboard type 0 only means "standard layout": 8BA9 reports it and has four
+ * colour zones, most others have a plain white backlight. Tell them apart by
+ * the two answers no RGB board has ever given (from Ohman's owner reports).
+ *
+ * @support: first two bytes of the support query
+ * @table: colour table, or NULL if the firmware refused it
+ * @backlight: backlight byte, level in bits 0-6 and on in bit 7
+ *
+ * Returns the zone count, 0 for a white backlight, -ENODEV for none at all.
+ */
+static int hp_kbd_classify_standard(const u8 support[2], const u8 *table,
+				    u8 backlight)
+{
+	bool black;
+
+	if (!table)
+		return backlight & 0x7f ? 0 : -ENODEV;
+
+	black = !memchr_inv(table + HP_COLOR_TABLE_PADDING, 0,
+			    HP_MAX_KBD_ZONES * 3);
+	if (black && !backlight)
+		return -ENODEV;
+	if (support[0] == 0x06 ||
+	    (support[0] == 0x01 && !support[1] && !table[0] && black))
+		return 0;
+
+	return HP_MAX_KBD_ZONES;
+}
+
+static int hp_kbd_probe_standard(bool type_known)
+{
+	u8 color_table[HP_COLOR_TABLE_SIZE], support[128] = { 0 }, backlight = 0;
+	bool has_table;
+
+	if (hp_wmi_perform_query(HPWMI_BACKLIGHT_BRIGHTNESS_GET_QUERY,
+				 HPWMI_BACKLIGHT, &backlight,
+				 sizeof(backlight), sizeof(backlight)))
+		return -ENODEV;
+	has_table = !hp_kbd_backlight_get_color_table(color_table);
+	/* A refused type query says nothing about the layout. */
+	if (!type_known)
+		return has_table && backlight ? HP_MAX_KBD_ZONES : -ENODEV;
+	if (hp_wmi_perform_query(HPWMI_BACKLIGHT_SUPPORT_QUERY, HPWMI_BACKLIGHT,
+				 support, 0, sizeof(support)))
+		memset(support, 0, sizeof(support));
+
+	return hp_kbd_classify_standard(support, has_table ? color_table : NULL,
+					backlight);
+}
+
+static int hp_kbd_register_white(struct device *dev)
+{
+	struct led_classdev *led_cdev = &hp_kbd_rgb.white;
+	int ret;
+
+	led_cdev->name = "hp::kbd_backlight";
+	led_cdev->brightness = hp_kbd_backlight_is_on() ? LED_ON : LED_OFF;
+	led_cdev->max_brightness = LED_ON;
+	led_cdev->brightness_set_blocking = hp_kbd_white_set_brightness;
+	led_cdev->flags = LED_CORE_SUSPENDRESUME | LED_RETAIN_AT_SHUTDOWN;
+
+	ret = devm_led_classdev_register(dev, led_cdev);
+	if (!ret)
+		dev_info(dev, "registered white keyboard backlight\n");
+
+	return ret;
+}
+
 static int hp_kbd_rgb_setup(struct device *dev)
 {
 	u8 color_table[HP_COLOR_TABLE_SIZE];
@@ -411,8 +491,10 @@ static int hp_kbd_rgb_setup(struct device *dev)
 	ret = hp_wmi_perform_query(HPWMI_GET_KEYBOARD_TYPE_QUERY, HPWMI_GM,
 				     &keyboard_type, sizeof(keyboard_type),
 				     sizeof(keyboard_type));
-	if (ret)
+	if (ret < 0)
 		return ret;
+	if (ret || keyboard_type == 0xff)
+		keyboard_type = HP_KEYBOARD_TYPE_STANDARD;
 
 	switch (keyboard_type) {
 	case HP_KEYBOARD_TYPE_FOURZONE_WITH_NUMPAD:
@@ -426,9 +508,19 @@ static int hp_kbd_rgb_setup(struct device *dev)
 	case HP_KEYBOARD_TYPE_RGB_PER_KEY:
 		dev_info(dev, "per-key RGB keyboard reported; unsupported by this driver\n");
 		return -EOPNOTSUPP;
-	case HP_KEYBOARD_TYPE_NOBACKLIGHT:
-		dev_info(dev, "keyboard reports no RGB backlight\n");
-		return -ENODEV;
+	case HP_KEYBOARD_TYPE_STANDARD:
+		ret = hp_kbd_probe_standard(!ret);
+		if (ret < 0) {
+			dev_info(dev, "keyboard has no controllable backlight\n");
+			return ret;
+		}
+		if (!ret) {
+			hp_kbd_rgb.keyboard_type = keyboard_type;
+			hp_kbd_rgb.zone_count = 1;
+			return hp_kbd_register_white(dev);
+		}
+		zone_count = ret;
+		break;
 	default:
 		dev_info(dev, "unsupported keyboard type 0x%02x\n", keyboard_type);
 		return -EOPNOTSUPP;
@@ -436,7 +528,7 @@ static int hp_kbd_rgb_setup(struct device *dev)
 
 	ret = hp_kbd_backlight_get_color_table(color_table);
 	if (ret)
-		return ret;
+		return ret < 0 ? ret : -EIO;
 
 	hp_kbd_rgb.keyboard_type = keyboard_type;
 	hp_kbd_rgb.zone_count = zone_count;

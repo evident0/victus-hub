@@ -264,6 +264,9 @@ impl Platform for SysPlatform {
     fn zone_count(&self) -> i32 {
         keyboard_zone_count(&self.kbd_platform, self.emulate_zones)
     }
+    fn keyboard_white(&self) -> bool {
+        victus_hw::keyboard_white_only(&self.leds)
+    }
     fn manual_fan(&self) -> bool {
         manual_fan_supported(self.hwmon().as_deref())
     }

@@ -122,3 +122,22 @@ fn mux_pwm_capabilities_and_zone_count_match_python() {
     assert_eq!(keyboard_zone_count(&mux, Some(4)), 4);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_white_backlight_is_switched_without_colour_writes() {
+    let root = offline_scratch("sysfs-white");
+    let leds = root.join("leds");
+    let led = leds.join("hp::kbd_backlight");
+    fs::create_dir_all(&led).unwrap();
+    fs::write(led.join("brightness"), "0\n").unwrap();
+    fs::write(led.join("max_brightness"), "1\n").unwrap();
+    assert!(keyboard_white_only(&leds) && !keyboard_lighting_supported(&leds));
+    let caps = detect_capabilities(&root.join("none"), &leds, &root.join("none"));
+    assert!(caps.keyboard_lighting && caps.keyboard_white);
+    write_led_color(&led, 9, 9, 9, 255).unwrap();
+    assert_eq!(read_text(&led.join("brightness")).as_deref(), Some("1"));
+    assert!(!led.join("multi_intensity").exists());
+    fs::write(led.join("multi_intensity"), "0 0 0\n").unwrap();
+    assert!(!keyboard_white_only(&leds));
+    let _ = fs::remove_dir_all(root);
+}

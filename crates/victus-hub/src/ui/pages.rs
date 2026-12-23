@@ -252,7 +252,7 @@ pub fn build(model: &crate::Model) -> Built {
     let (home_page, home) = home(model);
     let (power_page, power) = power(model.host.intel);
     let (fans_page, fans) = fans(&model.host.fan_modes);
-    let (keyboard_page, keyboard) = keyboard(model.zones);
+    let (keyboard_page, keyboard) = keyboard(model.zones, model.host.keyboard_white);
     let (sensors_page, sensors) = sensors();
     let (settings_page, settings) = settings(&model.host.product);
     stack_page(&stack, "home", &home_page);
@@ -600,16 +600,17 @@ fn fans(modes: &[String]) -> (Box, Fans) {
     (page, fans)
 }
 
-fn keyboard(zones: i32) -> (Box, Keyboard) {
+fn keyboard(zones: i32, white: bool) -> (Box, Keyboard) {
     let page = column();
     page.set_margin_bottom(24);
     let (head_row, _, head_status) = head("Keyboard");
-    let zone_status = if zones > 1 { format!("{zones} zones") } else { "Single zone".to_owned() };
+    let zone_status = if white { "White backlight".to_owned() } else if zones > 1 { format!("{zones} zones") } else { "Single zone".to_owned() };
     head_status.set_text(&zone_status);
     page.append(&head_row);
     let mut effect_ids = vec!["off".to_owned()];
     let mut effect_labels = vec!["Off".to_owned()];
-    for (id, label) in effects_for_zone_count(zones) {
+    let choices: &[(&str, &str)] = if white { &[("static", "On")] } else { effects_for_zone_count(zones) };
+    for (id, label) in choices {
         effect_ids.push((*id).to_owned());
         effect_labels.push((*label).to_owned());
     }

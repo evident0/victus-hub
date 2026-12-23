@@ -30,7 +30,8 @@ It only supports static per-zone colors. All animation effects are implemented i
 **Supported keyboard types** (from `HPWMI_GET_KEYBOARD_TYPE_QUERY`):
 - `0x01` / `0x02` — 4-zone RGB (with/without numpad)
 - `0x04` / `0x05` — single-zone (with/without numpad)
-- `0x03` (per-key) and `0x00` (no backlight) are rejected.
+- `0x00` — standard layout. The support byte, colour table and backlight byte decide between four zones, a white backlight (a plain on/off `hp::kbd_backlight` LED without `multi_intensity`) and no backlight.
+- `0x03` (per-key) is rejected.
 
 ## Sysfs Interface Exposed
 

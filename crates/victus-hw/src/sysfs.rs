@@ -82,10 +82,16 @@ pub fn keyboard_led_names(zone_count: i32) -> Vec<&'static str> {
 }
 
 /// Writing a colour already repaints the LED at its current brightness, so the
-/// brightness file is only touched when it holds another value.
+/// brightness file is only touched when it holds another value. A white
+/// backlight has no colour file and a smaller range.
 pub fn write_led_color(led: &Path, red: u8, green: u8, blue: u8, brightness: i32) -> HubResult<String> {
-    write_sysfs(&led.join("multi_intensity"), &format!("{red} {green} {blue}"))?;
-    let level = i64::from(brightness.clamp(0, 255));
+    let color = led.join("multi_intensity");
+    let mut level = i64::from(brightness.clamp(0, 255));
+    if color.exists() {
+        write_sysfs(&color, &format!("{red} {green} {blue}"))?;
+    } else {
+        level = level.min(read_int(&led.join("max_brightness")).unwrap_or(255));
+    }
     let file = led.join("brightness");
     if read_int(&file) != Some(level) {
         write_sysfs(&file, &level.to_string())?;
@@ -101,6 +107,12 @@ pub fn keyboard_lighting_supported(leds: &Path) -> bool {
         let matches = name == "hp::kbd_backlight" || name.starts_with("hp::kbd_backlight_zoned_backlight-");
         matches && entry.path().join("multi_intensity").exists() && entry.path().join("brightness").exists()
     })
+}
+
+/// A backlight that can only be switched: the LED exists but takes no colour.
+pub fn keyboard_white_only(leds: &Path) -> bool {
+    let led = leds.join("hp::kbd_backlight");
+    led.join("brightness").exists() && !led.join("multi_intensity").exists()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +172,8 @@ pub fn write_gpu_mux(platform: &Path, mode: i32) -> HubResult<String> {
 pub struct HardwareCapabilities {
     pub fan_modes: Vec<String>,
     pub keyboard_lighting: bool,
+    /// The keyboard backlight is white: on and off, with no colours.
+    pub keyboard_white: bool,
     pub gpu_mux: Option<GpuMuxState>,
 }
 
@@ -168,6 +182,7 @@ impl HardwareCapabilities {
         serde_json::json!({
             "fan_modes": self.fan_modes,
             "keyboard_lighting": self.keyboard_lighting,
+            "keyboard_white": self.keyboard_white,
             "gpu_mux": self.gpu_mux.as_ref().map(|mux| serde_json::json!({
                 "modes": mux.modes.iter().map(|mode| serde_json::json!({
                     "name": mode.name,
@@ -195,9 +210,11 @@ pub fn detect_capabilities(hwmon_class: &Path, leds: &Path, mux_platform: &Path)
             }
         }
     }
+    let white = keyboard_white_only(leds);
     HardwareCapabilities {
         fan_modes: modes,
-        keyboard_lighting: keyboard_lighting_supported(leds),
+        keyboard_lighting: keyboard_lighting_supported(leds) || white,
+        keyboard_white: white,
         gpu_mux: read_gpu_mux(mux_platform),
     }
 }

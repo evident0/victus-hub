@@ -83,6 +83,7 @@ pub(super) fn light_subtitle(model: &Model) -> String {
     if !model.state.lighting.enabled {
         return "Off".into();
     }
+    if model.host.keyboard_white { return "On".into(); }
     let name = title_effect(&model.state.lighting.effect);
     let zones = model.state.lighting.zone_colors.len();
     if zones > 1 {

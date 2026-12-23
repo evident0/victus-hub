@@ -91,6 +91,8 @@ pub struct MuxChoice {
 pub struct HostView {
     pub intel: bool,
     pub keyboard: bool,
+    /// White backlight: on and off only.
+    pub keyboard_white: bool,
     pub fan_modes: Vec<String>,
     pub frequency: Option<FrequencyWindow>,
     pub frequency_error: String,
@@ -110,6 +112,7 @@ impl Default for HostView {
         Self {
             intel: false,
             keyboard: true,
+            keyboard_white: false,
             fan_modes: ["auto", "smart", "max", "custom"].into_iter().map(str::to_owned).collect(),
             frequency: None,
             frequency_error: String::new(),

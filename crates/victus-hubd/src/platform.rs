@@ -10,6 +10,8 @@ pub trait Platform: Send {
     fn keyboard_brightness(&mut self, level: i32) -> HubResult<String>;
     fn keyboard_user_brightness(&mut self, level: i32) -> HubResult<String>;
     fn zone_count(&self) -> i32;
+    /// The backlight has no colours, only on and off.
+    fn keyboard_white(&self) -> bool { false }
     fn manual_fan(&self) -> bool;
     fn pwm_percent(&self) -> Option<f64>;
     fn temps(&mut self, disable_nvidia: bool) -> HubResult<(Option<f64>, Option<f64>)>;
@@ -50,6 +52,7 @@ pub struct FakePlatform {
     pub power: CpuPowerSample,
     pub opened_msr: bool,
     pub gpu_asleep: bool,
+    pub white: bool,
 }
 
 impl Default for FakePlatform {
@@ -70,6 +73,7 @@ impl Default for FakePlatform {
             power: CpuPowerSample::Sampling { source: "scratch".into() },
             opened_msr: false,
             gpu_asleep: false,
+            white: false,
         }
     }
 }
@@ -101,6 +105,9 @@ impl Platform for FakePlatform {
     }
     fn zone_count(&self) -> i32 {
         self.zones
+    }
+    fn keyboard_white(&self) -> bool {
+        self.white
     }
     fn manual_fan(&self) -> bool {
         self.manual

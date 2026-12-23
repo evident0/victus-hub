@@ -134,3 +134,24 @@ fn a_sleeping_gpu_stops_holding_the_fan_curve() {
     assert_eq!(runtime.fan.state.ema_gpu, Some(70.0));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_white_backlight_is_only_switched_on_and_off() {
+    let dir = offline_scratch("white");
+    let mut runtime = runtime(&dir);
+    runtime.platform.white = true;
+    runtime.platform.zones = 1;
+    runtime.set_lighting(LightingSettings { effect: "breathing".into(), brightness: 60, ..LightingSettings::default() });
+    assert_eq!(runtime.lighting_interval(), STATIC_INTERVAL_MS / 1000.0);
+    for tick in 1..50 {
+        runtime.lighting_tick(f64::from(tick) * 0.2);
+    }
+    let log = std::mem::take(&mut runtime.platform.log);
+    assert_eq!(log.iter().filter(|line| line.starts_with("color")).count(), 1, "{log:?}");
+    assert!(log.contains(&"user-brightness 255".to_owned()), "{log:?}");
+    runtime.step_brightness(-1);
+    assert!(!runtime.snapshot().lighting.enabled);
+    runtime.step_effect(1);
+    assert!(runtime.snapshot().lighting.enabled);
+    let _ = std::fs::remove_dir_all(dir);
+}
