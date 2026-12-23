@@ -301,6 +301,15 @@ impl Platform for SysPlatform {
         if let Some(cache) = &self.profile_cache { cache.store(index, Ordering::Relaxed); }
     }
     fn apply_profile(&mut self, index: i32) -> HubResult<String> {
+        // The service is the desktop's own slider. Behind it, tuned-ppd turns
+        // the three names into the profiles this distribution chose.
+        if let Ok(bus) = gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>) {
+            match set_bus_profile(&bus, index) {
+                Some(Ok(label)) => return Ok(label),
+                Some(Err(error)) => log::warn!("power profile service refused, trying the command line: {error}"),
+                None => {}
+            }
+        }
         let tuned = find_executable(None, &[PathBufRef(Path::new("/usr/sbin/tuned-adm")), PathBufRef(Path::new("/usr/bin/tuned-adm"))]);
         let ppctl = find_executable(None, &[PathBufRef(Path::new("/usr/bin/powerprofilesctl"))]);
         let names = if let Some(tuned) = &tuned {
@@ -381,10 +390,8 @@ pub fn profile_from_active_file(path: &Path) -> Option<i32> {
 }
 
 pub fn read_system_profile(tuned_active: &Path) -> Option<i32> {
-    if let Some(index) = profile_from_active_file(tuned_active) { return Some(index); }
-    if let Ok(bus) = gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>) {
-        if let Some(index) = read_bus_profile(tuned_active, Some(&bus)) { return Some(index); }
-    }
+    let bus = gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>).ok();
+    if let Some(index) = read_bus_profile(tuned_active, bus.as_ref()) { return Some(index); }
     // CLI discovery is only used for the startup snapshot, never by HostWatch.
     for (program, argument) in [("/usr/bin/powerprofilesctl", "get"), ("/usr/sbin/tuned-adm", "active"), ("/usr/bin/tuned-adm", "active")] {
         if let Ok(output) = victus_hw::run_command_timeout(Path::new(program), &[argument.into()], Duration::from_secs(2)) {
@@ -397,23 +404,47 @@ pub fn read_system_profile(tuned_active: &Path) -> Option<i32> {
     None
 }
 
-/// Query the existing connection, with no process creation on host events.
-pub fn read_bus_profile(tuned_active: &Path, bus: Option<&gio::DBusConnection>) -> Option<i32> {
+/// Both names the power-profiles service answers to, with their object paths.
+const PROFILE_SERVICES: [(&str, &str); 2] = [
+    ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
+    ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"),
+];
+
+/// Switch through the power-profiles service. `None` when it is not running:
+/// starting it here could stop the TuneD, TLP or auto-cpufreq that manages this
+/// machine, because the units conflict.
+pub fn set_bus_profile(bus: &gio::DBusConnection, index: i32) -> Option<HubResult<String>> {
     use gio::glib::variant::ToVariant;
+    let (service, path) = PROFILE_SERVICES.into_iter().find(|(service, _)| bus_has_owner(Some(bus), service))?;
+    let key = PROFILE_KEYS[victus_core::clamp_profile(index) as usize];
+    let arguments = (service, "ActiveProfile", key.to_variant()).to_variant();
+    Some(bus.call_sync(Some(service), path, "org.freedesktop.DBus.Properties", "Set", Some(&arguments), None,
+        gio::DBusCallFlags::NO_AUTO_START, 5000, None::<&gio::Cancellable>)
+        .map(|_| format!("Applied power profile: {key}"))
+        .map_err(|error| HubError::new(error.message())))
+}
+
+/// Query the existing connection, with no process creation on host events.
+/// The power-profiles service answers first. TuneD's own profile name is only a
+/// guess at the mode: tuned-ppd uses `balanced-battery` for Balanced on battery,
+/// and distributions map the modes to names this program has never heard of.
+pub fn read_bus_profile(tuned_active: &Path, bus: Option<&gio::DBusConnection>) -> Option<i32> {
+    if let Some(index) = bus.and_then(service_profile) { return Some(index); }
     if let Some(index) = profile_from_active_file(tuned_active) { return Some(index); }
-    let bus = bus?;
-    for service in ["org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles"] {
-        let path = if service.starts_with("org.") { "/org/freedesktop/UPower/PowerProfiles" } else { "/net/hadess/PowerProfiles" };
+    let reply = bus?.call_sync(Some("com.redhat.tuned"), "/Tuned", "com.redhat.tuned.control", "active_profile",
+        None, None, gio::DBusCallFlags::NO_AUTO_START, 2000, None::<&gio::Cancellable>).ok()?;
+    reply.get::<(String,)>().and_then(|(name,)| profile_index_for_name(&name))
+}
+
+fn service_profile(bus: &gio::DBusConnection) -> Option<i32> {
+    use gio::glib::variant::ToVariant;
+    for (service, path) in PROFILE_SERVICES {
         if let Ok(reply) = bus.call_sync(Some(service), path, "org.freedesktop.DBus.Properties", "Get",
-            Some(&(service, "ActiveProfile").to_variant()), None, gio::DBusCallFlags::NONE, 2000, None::<&gio::Cancellable>) {
+            Some(&(service, "ActiveProfile").to_variant()), None, gio::DBusCallFlags::NO_AUTO_START, 2000, None::<&gio::Cancellable>) {
             if let Some((value,)) = reply.get::<(gio::glib::Variant,)>() {
                 if let Some(name) = value.str() { if let Some(index) = profile_index_for_name(name) { return Some(index); } }
             }
         }
-    }
-    if let Ok(reply) = bus.call_sync(Some("com.redhat.tuned"), "/Tuned", "com.redhat.tuned.control", "active_profile",
-        None, None, gio::DBusCallFlags::NONE, 2000, None::<&gio::Cancellable>) {
-        if let Some((name,)) = reply.get::<(String,)>() { return profile_index_for_name(&name); }
     }
     None
 }
