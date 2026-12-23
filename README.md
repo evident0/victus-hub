@@ -147,6 +147,19 @@ previous working kernel until the driver is updated. The low-level scripts
 under `kernel/*/scripts/` remain single-kernel development helpers; use the
 main installer for DKMS-managed distribution installs.
 
+## Command line
+
+`victus-hubctl` controls the daemon from scripts and key bindings. It needs no
+root, only an unlocked local session:
+
+```bash
+victus-hubctl status
+victus-hubctl profile performance
+victus-hubctl fan max
+victus-hubctl battery-limit 80
+victus-hubctl --help
+```
+
 ## Uninstalling
 
 ```
@@ -260,8 +273,8 @@ alternate power, fan, lighting, and hardware configurations.
 
 ## Project Structure
 
-The workspace produces three application binaries: the GTK UI, the per-user
-tray, and the root daemon.
+The workspace produces four application binaries: the GTK UI, the per-user
+tray, the root daemon, and `victus-hubctl` for the command line.
 
 - **`crates/victus-hub/`** — the GTK GUI. The user runs this unprivileged. It
   sends desired state (fan curves, lighting, power policy) to the daemon
@@ -275,7 +288,7 @@ tray, and the root daemon.
   (`victus-hubd.service`), listens on `/run/victus-hubd/victus-hub.sock`,
   owns the control loops, and persists last policy under
   `/var/lib/victus-hubd/` so fans, lighting, and power limits keep working
-  with the UI closed (a CLI can use the same socket later).
+  with the UI closed.
 - **`kernel/`** — All custom kernel modules.
 
 ## Credits

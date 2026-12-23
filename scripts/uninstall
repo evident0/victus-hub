@@ -172,6 +172,7 @@ fi
 
 remove_path \
 	/usr/local/bin/victus-hub \
+	/usr/local/bin/victus-hubctl \
 	/usr/local/sbin/victus-hub \
 	"$USER_HOME/.local/bin/victus-hub"
 

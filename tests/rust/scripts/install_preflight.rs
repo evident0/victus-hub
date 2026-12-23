@@ -970,7 +970,7 @@ if manifest is None:
     sys.exit('cargo stub expected --manifest-path')
 release = (target if target is not None else manifest.parent / 'target') / 'release'
 release.mkdir(parents=True, exist_ok=True)
-for name in ('victus-hub', 'victus-hub-tray', 'victus-hubd'):
+for name in ('victus-hub', 'victus-hub-tray', 'victus-hubd', 'victus-hubctl'):
     binary = release / name
     binary.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_LOG"\nexit 0\n')
     binary.chmod(0o755)
@@ -1095,6 +1095,9 @@ fn success_installs_isolated_service_and_launcher() {
     assert!(service.contains("DeviceAllow=char-hidraw rw"));
     assert!(!service.contains("PYTHONPATH"));
     assert!(!service.contains("@ROOT_DIR@"));
+    assert!(app.join("current/bin/victus-hubctl").is_file());
+    let command = fs::read_link(harness.root.join("usr/local/bin/victus-hubctl")).unwrap();
+    assert!(command.ends_with("opt/victus-hub-app/current/bin/victus-hubctl"), "{command:?}");
     let launcher = harness.root.join("usr/local/bin/victus-hub");
     assert!(fs::metadata(&launcher).unwrap().permissions().mode() & 0o111 != 0);
     let launcher_text = fs::read_to_string(&launcher).unwrap();
@@ -1146,7 +1149,7 @@ for arg in "$@"; do
   prev=$arg
 done
 mkdir -p "$target/release"
-for name in victus-hub victus-hub-tray victus-hubd; do
+for name in victus-hub victus-hub-tray victus-hubd victus-hubctl; do
   printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_LOG"' 'exit 0' > "$target/release/$name"
   chmod 755 "$target/release/$name"
 done

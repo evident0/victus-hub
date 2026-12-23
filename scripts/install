@@ -152,6 +152,7 @@ trap cleanup_install EXIT
 "${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hub" "$NEW_ENV/bin/victus-hub"
 "${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hub-tray" "$NEW_ENV/bin/victus-hub-tray"
 "${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hubd" "$NEW_ENV/bin/victus-hubd"
+"${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hubctl" "$NEW_ENV/bin/victus-hubctl"
 "${SUDO[@]}" chown -R root:root "$NEW_ENV"
 "${SUDO[@]}" chmod -R go-w "$NEW_ENV"
 "${SUDO[@]}" ln -sfn "$NEW_ENV" "$APP_DIR/current.new"
@@ -161,6 +162,7 @@ NEW_ENV=
 printf '#!/bin/sh\nexec env GSK_RENDERER=cairo /opt/victus-hub-app/current/bin/victus-hub "$@"\n' |
 	"${SUDO[@]}" tee /usr/local/bin/victus-hub >/dev/null
 "${SUDO[@]}" chmod 755 /usr/local/bin/victus-hub
+"${SUDO[@]}" ln -sfn /opt/victus-hub-app/current/bin/victus-hubctl /usr/local/bin/victus-hubctl
 
 NEEDS_RELOAD=0
 if [ ! -f "$SERVICE_DST" ] || ! cmp -s "$SERVICE_SRC" "$SERVICE_DST"; then
