@@ -81,7 +81,11 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(1);
     }
-    runtime.lock().expect("runtime lock").prepare_sleep();
+    {
+        let mut guard = runtime.lock().expect("runtime lock");
+        guard.finish_undervolt();
+        guard.prepare_sleep();
+    }
     keyboard.stop();
     gpu.stop();
 }
@@ -245,6 +249,16 @@ fn spawn_loops(runtime: Arc<Mutex<Runtime<SysPlatform>>>, commands: Arc<Mutex<Sy
                     if let Some((minimum, maximum)) = frequency {
                         if let Err(error) = worker.cpu_frequency(minimum, maximum) { log::error!("cpu frequency apply failed: {error}"); }
                     }
+                }
+            }
+            let overdue = power_runtime.lock().expect("runtime lock").undervolt_overdue(Instant::now()).is_some();
+            if overdue {
+                let mut worker = commands.lock().expect("command worker");
+                let mut current = power_runtime.lock().expect("runtime lock");
+                // It may have been kept or replaced while waiting for the worker.
+                if current.undervolt_overdue(Instant::now()).is_some()
+                    && let Err(error) = current.revert_undervolt(&mut worker, Instant::now()) {
+                    log::error!("undervolt trial could not be ended: {error}");
                 }
             }
             thread::sleep(Duration::from_secs(1));

@@ -41,6 +41,8 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   clicking **Apply undervolt**. Set both offsets to 0 mV to reset them.
   They are written again after sleep, but never at startup, so that offsets
   which crash the laptop are gone after a restart.
+  An offset below -50 mV is first tried for 60 seconds and taken back unless
+  you choose **Keep**.
 - **Sensors** — live CPU/GPU temperatures, fan RPM, power draw, and
   utilization.
 - **Keyboard control shortcuts** Keyboard shortcuts for lighting and performance mode. 

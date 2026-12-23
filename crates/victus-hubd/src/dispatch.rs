@@ -1,5 +1,6 @@
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use victus_core::{
     config_from_value, format_sensors_response, format_status, lighting_from_value, match_request, parse_ints,
     parse_json_object, power_from_value, unknown_sensor_keys, validate_frequency, validate_intel_power,
@@ -73,8 +74,12 @@ fn handle<P: Platform>(runtime: &mut Runtime<P>, peer: &Peer, prefix: &str, body
             let values = parse_ints(body, 2, "expected 2 integers (core, cache in mV)")?;
             validate_undervolt(values[0], values[1])?;
             let message = runtime.platform.intel_undervolt(values[0], values[1])?;
-            runtime.note_undervolt(values[0], values[1]);
-            Ok(ok(&message))
+            Ok(ok(&runtime.note_undervolt(values[0], values[1], &message, Instant::now())))
+        }
+        "intel-undervolt-keep" => Ok(ok(&runtime.keep_undervolt()?)),
+        "intel-undervolt-revert" => {
+            runtime.finish_undervolt();
+            Ok(ok("intel-undervolt-revert"))
         }
         "cpu-frequency-limits\t" => {
             let values = parse_ints(body, 2, "expected 2 integers (minimum, maximum in kHz)")?;
@@ -173,7 +178,12 @@ pub fn dispatch_with_workers<P: Platform>(
                 validate_undervolt(values[0], values[1])?;
                 let mut worker = commands.lock().expect("command worker");
                 let message = worker.intel_undervolt(values[0], values[1])?;
-                runtime.lock().expect("runtime lock").note_undervolt(values[0], values[1]);
+                let message = runtime.lock().expect("runtime lock").note_undervolt(values[0], values[1], &message, Instant::now());
+                Ok(Some(ok(&message)))
+            }
+            "intel-undervolt-revert" => {
+                let mut worker = commands.lock().expect("command worker");
+                let message = runtime.lock().expect("runtime lock").revert_undervolt(&mut *worker, Instant::now())?;
                 Ok(Some(ok(&message)))
             }
             "power-limits\t" | "intel-power-limits\t" | "cpu-frequency-limits\t" => {

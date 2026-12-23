@@ -288,6 +288,8 @@ pub fn match_request(request: &str) -> Option<(&'static str, &str)> {
         "power-limits\t",
         "intel-power-limits\t",
         "intel-undervolt\t",
+        "intel-undervolt-keep",
+        "intel-undervolt-revert",
         "cpu-frequency-config",
         "cpu-frequency-limits\t",
         "battery-power-save\t",

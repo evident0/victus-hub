@@ -379,3 +379,41 @@ fn an_undervolt_comes_back_after_sleep_but_not_after_a_restart() {
     assert!(!victus_core::state_to_value(&runtime.snapshot()).to_string().contains("undervolt"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_large_undervolt_is_taken_back_unless_it_is_kept() {
+    let dir = offline_scratch("undervolt-trial");
+    let mut runtime = runtime(&dir);
+    let mut worker = FakePlatform::default();
+    let start = Instant::now();
+    let late = start + Duration::from_secs(61);
+    // Small steps need no trial, and neither does going back up.
+    assert_eq!(runtime.note_undervolt(-50, -50, "applied", start), "applied");
+    assert_eq!(runtime.undervolt_overdue(late), None);
+
+    assert!(runtime.note_undervolt(-90, -50, "applied", start).starts_with(UNDERVOLT_TRIAL));
+    assert_eq!(runtime.undervolt_overdue(start + Duration::from_secs(59)), None);
+    assert_eq!(runtime.undervolt_overdue(late), Some((-50, -50)));
+    runtime.revert_undervolt(&mut worker, late).unwrap();
+    assert_eq!(worker.log, ["undervolt -50 -50"]);
+    assert_eq!(runtime.undervolt_overdue(late), None);
+    assert!(runtime.keep_undervolt().is_err(), "kept after it was taken back");
+
+    // A second try does not make the first one count as kept.
+    runtime.note_undervolt(-90, -50, "applied", start);
+    assert!(runtime.note_undervolt(-100, -50, "applied", start).starts_with(UNDERVOLT_TRIAL));
+    runtime.keep_undervolt().unwrap();
+    assert_eq!(runtime.undervolt_overdue(late), None);
+    assert_eq!(runtime.note_undervolt(-95, 0, "applied", start), "applied");
+
+    // Neither sleep nor stopping the daemon lets a trial through.
+    runtime.note_undervolt(-120, 0, "applied", start);
+    runtime.prepare_sleep();
+    runtime.resume();
+    runtime.note_undervolt(-120, 0, "applied", start);
+    runtime.finish_undervolt();
+    runtime.finish_undervolt();
+    let written: Vec<_> = runtime.platform.log.iter().filter(|line| line.starts_with("undervolt")).collect();
+    assert_eq!(written, ["undervolt -95 0", "undervolt -95 0"]);
+    let _ = std::fs::remove_dir_all(dir);
+}

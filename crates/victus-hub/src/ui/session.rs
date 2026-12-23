@@ -37,6 +37,9 @@ pub(super) enum ControlRequest {
     Power(victus_core::PowerPolicy),
     Frequency(i32, i32),
     Undervolt(i32, i32),
+    /// The user's answer to a trial of these offsets.
+    UndervoltKeep(i32, i32),
+    UndervoltRevert,
 }
 
 pub(super) struct SensorUpdate {

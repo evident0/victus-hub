@@ -108,6 +108,18 @@ pub fn validate_undervolt(core_mv: i32, cache_mv: i32) -> Result<(), super::HubE
     Ok(())
 }
 
+/// Offsets beyond this are first tried for a while, in millivolts.
+pub const UNDERVOLT_TRIAL_BELOW_MV: i32 = -50;
+pub const UNDERVOLT_TRIAL_SECONDS: u64 = 60;
+/// Starts the daemon's reply when offsets are only being tried.
+pub const UNDERVOLT_TRIAL: &str = "Trial: ";
+
+/// Whether going from `kept` to `new` could make the CPU unstable: one offset
+/// is large and lower than the user has kept before.
+pub fn undervolt_needs_trial(kept: (i32, i32), new: (i32, i32)) -> bool {
+    [(kept.0, new.0), (kept.1, new.1)].iter().any(|(kept, new)| *new < UNDERVOLT_TRIAL_BELOW_MV && new < kept)
+}
+
 pub fn validate_frequency(minimum: i32, maximum: i32) -> Result<(), super::HubError> {
     if !(0 < minimum && minimum <= maximum) {
         return Err(super::HubError::new(

@@ -46,6 +46,7 @@ fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
         &Arc::new((Mutex::new(0), Condvar::new())),
     );
     verify_page_parity(&session);
+    verify_undervolt_trial(&session);
     assert!(!session.window.hides_on_close(), "closing the window exits the on-demand UI process");
     toggle(&session);
     assert!(!session.visible.load(std::sync::atomic::Ordering::Relaxed));
@@ -161,6 +162,26 @@ fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
     quit(&session);
     assert!(menu.parent().is_none(), "quit must detach the sensor popover before list disposal");
     verify_hardware_variants(&app);
+}
+
+/// The daemon answers "Trial": the user is asked, and closing the window is a no.
+fn verify_undervolt_trial(session: &Session) {
+    let asked = || gtk4::Window::list_toplevels().into_iter().filter_map(|widget| widget.downcast::<gtk4::Window>().ok())
+        .find(|window| window.title().is_some_and(|title| title == "Undervolt") && window.is_visible());
+    session.model.borrow_mut().host.undervolt = (-20, -10);
+    control_result(session, ControlRequest::Undervolt(-90, -10), Ok(format!("{}applied", victus_core::UNDERVOLT_TRIAL)));
+    assert_eq!(session.model.borrow().host.undervolt, (-20, -10), "an unconfirmed undervolt was saved");
+    asked().expect("trial question").close();
+    let (kind, result) = loop {
+        // Changing pages has queued other events.
+        if let BackgroundEvent::Control(kind, result) = session.events_rx.borrow().recv_timeout(Duration::from_secs(5)).unwrap() { break (kind, result); }
+    };
+    assert!(matches!(kind, ControlRequest::UndervoltRevert));
+    control_result(session, kind, result);
+    assert_eq!(session.built.power.uv_core.scale.value(), -20.0);
+    control_result(session, ControlRequest::UndervoltKeep(-90, -10), Ok("kept".into()));
+    assert_eq!(session.model.borrow().host.undervolt, (-90, -10));
+    assert!(session.built.power.uv_apply.is_sensitive());
 }
 
 fn settle_ui() {

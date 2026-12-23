@@ -287,6 +287,8 @@ impl MessageDialog {
         }
     }
 
+    pub fn window(&self) -> &gtk4::Window { &self.window }
+
     pub fn present(&self) { self.window.present(); }
 }
 

@@ -217,6 +217,38 @@ pub(super) fn apply_undervolt(session: &Session) {
     submit_control(session, format!("intel-undervolt\t{core}\t{cache}"), ControlRequest::Undervolt(core, cache));
 }
 
+/// Ask whether offsets on trial may stay. The daemon takes them back by itself,
+/// so a frozen desktop needs no answer; this closes shortly before it does.
+fn confirm_undervolt(session: &Session, core: i32, cache: i32) {
+    let seconds = victus_core::UNDERVOLT_TRIAL_SECONDS;
+    let dialog = widgets::message_dialog(&session.window, "Undervolt",
+        &format!("Keep these voltage offsets?\n\nCore {core} mV, cache {cache} mV. Put some load on the CPU to test them. If you do nothing, the previous offsets return after {seconds} seconds."),
+        &[("Revert", gtk4::ResponseType::Cancel), ("Keep", gtk4::ResponseType::Accept)]);
+    dialog.set_default_response(gtk4::ResponseType::Cancel);
+    let answered = Rc::new(Cell::new(false));
+    let answer: Rc<dyn Fn(bool)> = Rc::new({
+        let weak = session.self_weak.borrow().clone();
+        move |keep| {
+            if answered.replace(true) { return; }
+            let Some(session) = weak.upgrade() else { return };
+            if keep { submit_control(&session, "intel-undervolt-keep".into(), ControlRequest::UndervoltKeep(core, cache)); }
+            else { submit_control(&session, "intel-undervolt-revert".into(), ControlRequest::UndervoltRevert); }
+        }
+    });
+    let respond = Rc::clone(&answer);
+    dialog.connect_response(move |window, response| {
+        respond(response == gtk4::ResponseType::Accept);
+        window.close();
+    });
+    // Closing the window, by any means, is a "no".
+    let window = dialog.window().downgrade();
+    dialog.window().connect_close_request(move |_| { answer(false); gtk4::glib::Propagation::Proceed });
+    gtk4::glib::timeout_add_local_once(Duration::from_secs(seconds.saturating_sub(2)), move || {
+        if let Some(window) = window.upgrade() { window.close(); }
+    });
+    dialog.present();
+}
+
 pub(super) fn submit_control(session: &Session, request: String, kind: ControlRequest) {
     let socket = connects_to_socket(&session.model.borrow()).map(Path::to_path_buf);
     let tx = session.events_tx.clone();
@@ -305,7 +337,23 @@ pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Re
             session.last_frequency.borrow_mut().take();
             refresh_frequency(session);
         }
-        ControlRequest::Undervolt(core, cache) => {
+        ControlRequest::Undervolt(core, cache) if result.as_ref().is_ok_and(|message| message.starts_with(victus_core::UNDERVOLT_TRIAL)) => {
+            session.built.power.uv_status.set_text(&format!("Trying undervolt: core {core} mV · cache {cache} mV"));
+            confirm_undervolt(session, core, cache);
+        }
+        ControlRequest::UndervoltRevert => {
+            session.built.power.uv_apply.set_sensitive(true);
+            session.built.power.uv_core.row.set_sensitive(true);
+            session.built.power.uv_cache.row.set_sensitive(true);
+            let kept = session.model.borrow().host.undervolt;
+            program_power_slider(&session.built.power.uv_core, f64::from(kept.0));
+            program_power_slider(&session.built.power.uv_cache, f64::from(kept.1));
+            session.built.power.uv_status.set_text(&match &result {
+                Ok(_) => "The previous undervolt offsets are back.".to_owned(),
+                Err(error) => format!("Could not restore the previous undervolt: {error}"),
+            });
+        }
+        ControlRequest::Undervolt(core, cache) | ControlRequest::UndervoltKeep(core, cache) => {
             session.built.power.uv_apply.set_sensitive(true);
             session.built.power.uv_core.row.set_sensitive(true);
             session.built.power.uv_cache.row.set_sensitive(true);
