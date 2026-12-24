@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 use gtk4::prelude::*;
 use victus_core::{FanMode, CURVE_RESPONSE_AGGRESSIVE, CURVE_RESPONSE_SMOOTH};
 
+use super::maintenance::confirm_update;
 use super::actions::{
     apply_fan_mode, apply_frequency, apply_power, apply_undervolt, commit, confirm_mux, refresh_power_actions,
     select_profile, show_page,
@@ -33,8 +34,12 @@ fn wire_sidebar(session: &Rc<Session>) {
         let Some(session) = weak.upgrade() else { return };
         let keyboard = session.model.borrow().host.keyboard;
         let height = f64::from(session.built.sidebar.height());
-        // The download button does nothing yet.
-        if let Some(page) = paint::nav_page(keyboard, height, x, y).filter(|page| *page != paint::NAV_UPDATE) { show_page(&session, page); }
+        let update = session.update.borrow().clone();
+        match (paint::nav_page(keyboard, update.is_some(), height, x, y), update) {
+            (Some(paint::NAV_UPDATE), Some(tag)) => confirm_update(&session, &tag),
+            (Some(page), _) => show_page(&session, page),
+            (None, _) => {}
+        }
     });
     session.built.sidebar.add_controller(click);
     let weak = Rc::downgrade(session);
@@ -61,7 +66,7 @@ fn sidebar_hover(weak: &Weak<Session>, x: f64, y: f64) {
     let Some(session) = weak.upgrade() else { return };
     let keyboard = session.model.borrow().host.keyboard;
     let height = f64::from(session.built.sidebar.height());
-    let hover = paint::nav_page(keyboard, height, x, y);
+    let hover = paint::nav_page(keyboard, session.update.borrow().is_some(), height, x, y);
     if session.hover.replace(hover) != hover {
         session.built.sidebar.set_cursor_from_name(hover.map(|_| "pointer"));
         session.built.sidebar.set_tooltip_text(hover.map(|page| crate::PAGES.get(page).copied().unwrap_or("Update available")));

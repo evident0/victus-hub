@@ -63,6 +63,8 @@ impl EventSender {
 }
 
 pub(super) struct Session {
+    /// The newer release that was found, if any.
+    pub(super) update: RefCell<Option<String>>,
     pub(super) model: Rc<RefCell<Model>>,
     pub(super) suppress: Cell<bool>,
     pub(super) page: Arc<AtomicUsize>,

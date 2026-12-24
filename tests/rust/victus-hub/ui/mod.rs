@@ -47,6 +47,7 @@ fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
     );
     verify_page_parity(&session);
     verify_undervolt_trial(&session);
+    verify_download_button(&session);
     assert!(!session.window.hides_on_close(), "closing the window exits the on-demand UI process");
     session.visible.store(false, std::sync::atomic::Ordering::Relaxed);
     session.window.set_visible(false);
@@ -186,6 +187,33 @@ fn verify_undervolt_trial(session: &Session) {
     control_result(session, ControlRequest::UndervoltKeep(-90, -10), Ok("kept".into()));
     assert_eq!(session.model.borrow().host.undervolt, (-90, -10));
     assert!(session.built.power.uv_apply.is_sensitive());
+}
+
+/// The button comes with a newer release, survives a failed check, and asks.
+fn verify_download_button(session: &Rc<Session>) {
+    let shown = || session.update.borrow().is_some();
+    assert!(!shown());
+    maintenance::show_startup_release(session, Release::Failed);
+    maintenance::show_startup_release(session, Release::Current);
+    assert!(!shown());
+    maintenance::show_startup_release(session, Release::Available("9.9.9".into()));
+    assert!(shown());
+    maintenance::show_release(session, Release::Failed);
+    assert!(shown(), "a failed check hid the update");
+    settle_ui();
+    snapshot_ui(session, "update-button");
+    let height = f64::from(session.built.sidebar.height());
+    let y = paint::nav_buttons(true, true, height).into_iter().find(|button| button.page == paint::NAV_UPDATE).unwrap().y + 20.0;
+    let click = session.built.sidebar.observe_controllers().into_iter().flatten()
+        .find_map(|controller| controller.downcast::<gtk4::GestureClick>().ok()).expect("sidebar click");
+    let page = session.model.borrow().page;
+    click.emit_by_name::<()>("released", &[&1_i32, &31.0_f64, &y]);
+    let question = gtk4::Window::list_toplevels().into_iter().filter_map(|widget| widget.downcast::<gtk4::Window>().ok())
+        .find(|window| window.title().is_some_and(|title| title == "Update available") && window.is_visible()).expect("update question");
+    question.close();
+    assert_eq!(session.model.borrow().page, page);
+    maintenance::show_release(session, Release::Current);
+    assert!(!shown());
 }
 
 fn settle_ui() {
@@ -585,10 +613,11 @@ fn per_key_and_white_keyboards_show_only_what_they_can_do() {
 }
 
 #[test]
-fn the_download_button_sits_right_above_settings() {
-    let buttons = paint::nav_buttons(true, 690.0);
+fn the_download_button_sits_right_above_settings_when_there_is_an_update() {
+    let buttons = paint::nav_buttons(true, true, 690.0);
     let y = |page| buttons.iter().find(|button| button.page == page).unwrap().y;
     assert!(y(4) < y(paint::NAV_UPDATE) && y(paint::NAV_UPDATE) < y(5));
-    assert_eq!(paint::nav_page(true, 690.0, 31.0, y(paint::NAV_UPDATE) + 5.0), Some(paint::NAV_UPDATE));
-    assert_eq!(paint::nav_page(true, 690.0, 31.0, y(5) + 5.0), Some(5));
+    assert_eq!(paint::nav_page(true, true, 690.0, 31.0, y(paint::NAV_UPDATE) + 5.0), Some(paint::NAV_UPDATE));
+    assert_eq!(paint::nav_page(true, false, 690.0, 31.0, y(paint::NAV_UPDATE) + 5.0), None);
+    assert_eq!(paint::nav_page(true, false, 690.0, 31.0, y(5) + 5.0), Some(5));
 }

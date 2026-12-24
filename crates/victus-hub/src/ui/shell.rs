@@ -258,6 +258,7 @@ pub(super) fn build_ui(
     let (tx, events_rx) = mpsc::sync_channel(64);
     let events_tx = EventSender { tx, wake: Arc::clone(wake) };
     let session = Rc::new(Session {
+        update: RefCell::new(None),
         model: Rc::clone(model),
         suppress: Cell::new(false),
         page: Arc::clone(page),

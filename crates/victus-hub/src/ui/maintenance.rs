@@ -9,6 +9,7 @@ use gtk4::prelude::*;
 use victus_core::{acpi_error_line, filter_journal_lines, kernel_module_error_line, PROGRAM_VERSION};
 
 use crate::{parse_release_tag, update_choice, update_shell, UpdateChoice, RELEASE_URL};
+use super::actions::show_page;
 use super::host::gpu_name;
 use super::session::{BackgroundEvent, Session};
 use super::shell::quit;
@@ -39,7 +40,18 @@ fn request_release(session: &Session, event: fn(Release) -> BackgroundEvent) {
     });
 }
 
+/// Show the download button for a newer release. A failed check changes nothing.
+fn note_release(session: &Session, release: &Release) {
+    match release {
+        Release::Failed => return,
+        Release::Current => { session.update.take(); }
+        Release::Available(tag) => { session.update.replace(Some(tag.clone())); }
+    }
+    session.built.sidebar.queue_draw();
+}
+
 pub(super) fn show_release(session: &Rc<Session>, release: Release) {
+    note_release(session, &release);
     session.built.settings.update.set_sensitive(true);
     session.built.settings.update_status.set_visible(true);
     session.built.settings.update_status.set_css_classes(&["sub", match &release {
@@ -56,6 +68,7 @@ pub(super) fn show_release(session: &Rc<Session>, release: Release) {
 }
 
 pub(super) fn show_startup_release(session: &Rc<Session>, release: Release) {
+    note_release(session, &release);
     let Release::Available(tag) = release else { return };
     let Some(app) = session.window.application() else { return };
     let notification = gtk4::gio::Notification::new("Victus Hub update available");
@@ -76,7 +89,11 @@ pub(super) fn confirm_update(session: &Rc<Session>, tag: &str) {
         let Some(session) = weak.upgrade() else { return };
         match launch_update() {
             Ok(()) => quit(&session),
-            Err(message) => session.built.settings.update_status.set_text(message),
+            Err(message) => {
+                session.built.settings.update_status.set_text(message);
+                session.built.settings.update_status.set_visible(true);
+                show_page(&session, 5);
+            }
         }
     });
     dialog.present();

@@ -335,14 +335,15 @@ pub(super) fn wire_draws(session: &Rc<Session>) {
     on_draw(session, &session.built.sidebar, |session, cr, width, height| {
         let keyboard = session.model.borrow().host.keyboard;
         let selected = session.page.load(Ordering::Relaxed);
-        let target = paint::nav_buttons(keyboard, f64::from(height)).into_iter().find(|button| button.page == selected).map_or(20.0, |button| button.y);
+        let update = session.update.borrow().is_some();
+        let target = paint::nav_buttons(keyboard, update, f64::from(height)).into_iter().find(|button| button.page == selected).map_or(20.0, |button| button.y);
         let y = if let Some((from, start)) = session.nav_slide.get() {
             let fraction = (start.elapsed().as_secs_f64() / 0.28).min(1.0);
             if fraction >= 1.0 { session.nav_slide.set(None); }
             from + (target - from) * (1.0 - (1.0 - fraction).powi(3))
         } else { target };
         session.nav_position.set(Some(y));
-        paint::sidebar_with_pill(cr, f64::from(width), f64::from(height), keyboard, selected, session.hover.get(), Some(y));
+        paint::sidebar_with_pill(cr, f64::from(width), f64::from(height), keyboard, update, selected, session.hover.get(), Some(y));
     });
     on_draw(session, &session.built.fans.chart, paint_chart);
     for (area, compact) in [(&session.built.keyboard.visual, false), (&session.built.home.mini, true)] {

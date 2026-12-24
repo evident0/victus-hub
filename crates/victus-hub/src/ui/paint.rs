@@ -9,7 +9,8 @@ const RAIL: f64 = 62.0;
 const BUTTON: f64 = 42.0;
 const STEP: f64 = 46.0;
 
-/// The download button. It sits among the pages but does not open one.
+/// The download button, there while an update is available. It sits among the
+/// pages but does not open one.
 pub const NAV_UPDATE: usize = 6;
 
 pub struct NavButton {
@@ -18,7 +19,7 @@ pub struct NavButton {
     pub y: f64,
 }
 
-pub fn nav_buttons(keyboard: bool, height: f64) -> Vec<NavButton> {
+pub fn nav_buttons(keyboard: bool, update: bool, height: f64) -> Vec<NavButton> {
     let mut pages = vec![0, 1, 2];
     if keyboard {
         pages.push(3);
@@ -30,27 +31,27 @@ pub fn nav_buttons(keyboard: bool, height: f64) -> Vec<NavButton> {
         buttons.push(NavButton { page, x, y: 20.0 + index as f64 * STEP });
     }
     let settings = (height - 20.0 - BUTTON).max(20.0);
-    buttons.push(NavButton { page: NAV_UPDATE, x, y: settings - STEP });
+    if update { buttons.push(NavButton { page: NAV_UPDATE, x, y: settings - STEP }); }
     buttons.push(NavButton { page: 5, x, y: settings });
     buttons
 }
 
-pub fn nav_page(keyboard: bool, height: f64, x: f64, y: f64) -> Option<usize> {
-    nav_buttons(keyboard, height).into_iter().find(|button| {
+pub fn nav_page(keyboard: bool, update: bool, height: f64, x: f64, y: f64) -> Option<usize> {
+    nav_buttons(keyboard, update, height).into_iter().find(|button| {
         (button.x..button.x + BUTTON).contains(&x)
             && (button.y..button.y + BUTTON).contains(&y)
     }).map(|button| button.page)
 }
 
-pub fn sidebar(cr: &Context, width: f64, height: f64, keyboard: bool, selected: usize, hover: Option<usize>) {
-    sidebar_with_pill(cr, width, height, keyboard, selected, hover, None);
+pub fn sidebar(cr: &Context, width: f64, height: f64, keyboard: bool, update: bool, selected: usize, hover: Option<usize>) {
+    sidebar_with_pill(cr, width, height, keyboard, update, selected, hover, None);
 }
 
-pub fn sidebar_with_pill(cr: &Context, width: f64, height: f64, keyboard: bool, selected: usize, hover: Option<usize>, pill_y: Option<f64>) {
+pub fn sidebar_with_pill(cr: &Context, width: f64, height: f64, keyboard: bool, update: bool, selected: usize, hover: Option<usize>, pill_y: Option<f64>) {
     let _ = cr.set_source_rgb(15.0 / 255.0, 15.0 / 255.0, 15.0 / 255.0);
     let _ = cr.rectangle(0.0, 0.0, width, height);
     let _ = cr.fill();
-    let buttons = nav_buttons(keyboard, height);
+    let buttons = nav_buttons(keyboard, update, height);
     if let Some(button) = buttons.iter().find(|button| button.page == selected) {
         let _ = cr.set_source_rgb(32.0 / 255.0, 32.0 / 255.0, 32.0 / 255.0);
         rounded(cr, button.x, pill_y.unwrap_or(button.y), BUTTON, BUTTON, 12.0);
