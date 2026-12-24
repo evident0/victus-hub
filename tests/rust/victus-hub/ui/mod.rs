@@ -48,9 +48,9 @@ fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
     verify_page_parity(&session);
     verify_undervolt_trial(&session);
     assert!(!session.window.hides_on_close(), "closing the window exits the on-demand UI process");
-    toggle(&session);
-    assert!(!session.visible.load(std::sync::atomic::Ordering::Relaxed));
-    toggle(&session);
+    session.visible.store(false, std::sync::atomic::Ordering::Relaxed);
+    session.window.set_visible(false);
+    reveal(&session);
     assert!(session.visible.load(std::sync::atomic::Ordering::Relaxed));
 
     session.built.home.curve.emit_clicked();

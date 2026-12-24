@@ -11,7 +11,6 @@ use victus_core::FanMode;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Show,
-    Toggle,
     Quit,
     Profile(i32),
     Fan(FanMode),
@@ -62,7 +61,7 @@ impl Tray {
         }));
 
         let menu = Menu::new();
-        append(&menu, &MenuItem::with_id("show", "Show/Hide", true, None))?;
+        append(&menu, &MenuItem::with_id("show", "Show", true, None))?;
         append(&menu, &PredefinedMenuItem::separator())?;
         append(
             &menu,
@@ -154,7 +153,7 @@ fn all_fan_modes() -> [&'static str; 4] {
 
 fn menu_action(id: &str) -> Option<Action> {
     match id {
-        "show" => Some(Action::Toggle),
+        "show" => Some(Action::Show),
         "quit" => Some(Action::Quit),
         _ => {
             if let Some(index) = id.strip_prefix("profile-") {

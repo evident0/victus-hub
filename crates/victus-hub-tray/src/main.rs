@@ -74,7 +74,6 @@ fn dispatch(
         // UI lifecycle stays on its own channel so Quit is never queued
         // behind a profile or fan transition.
         Action::Show => send(ui, UiCommand::Show),
-        Action::Toggle => send(ui, UiCommand::Toggle),
         Action::Quit => send(ui, UiCommand::Quit),
         Action::Profile(index) => send(hardware, HardwareCommand::Profile(index)),
         Action::Fan(mode) => send(hardware, HardwareCommand::Fan(mode)),

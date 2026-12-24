@@ -68,14 +68,6 @@ pub fn start(model: Model, own_bus: bool) -> Result<(), String> {
     let stop_for_activate = Arc::clone(&stop);
     let graphs_for_activate = Arc::clone(&graph_keys);
     let current = Rc::new(RefCell::new(Weak::<Session>::new()));
-    let toggle_action = gtk4::gio::SimpleAction::new("tray-toggle", None);
-    let current_for_toggle = Rc::clone(&current);
-    toggle_action.connect_activate(move |_, _| {
-        if let Some(session) = current_for_toggle.borrow().upgrade() {
-            toggle(&session);
-        }
-    });
-    app.add_action(&toggle_action);
     let quit_action = gtk4::gio::SimpleAction::new("tray-quit", None);
     let current_for_quit = Rc::clone(&current);
     let app_for_quit = app.clone();
@@ -423,29 +415,6 @@ pub(super) fn quit(session: &Session) {
 
 pub(super) fn window_shown(visible: bool, minimized: bool) -> bool {
     visible && !minimized
-}
-
-fn current_window_shown(window: &gtk4::ApplicationWindow) -> bool {
-    let minimized = window
-        .surface()
-        .and_downcast::<gtk4::gdk::Toplevel>()
-        .is_some_and(|surface| surface.state().contains(gtk4::gdk::ToplevelState::MINIMIZED));
-    window_shown(window.is_visible(), minimized)
-}
-
-pub(super) fn toggle(session: &Session) {
-    // Minimization is controlled by the window manager, so the cached flag can
-    // be stale when the tray action arrives. Query the actual surface first.
-    let shown = current_window_shown(&session.window);
-    session.visible.store(shown, Ordering::Relaxed);
-    if shown {
-        session.charts.hide_all();
-        session.window.set_visible(false);
-        session.visible.store(false, Ordering::Relaxed);
-        notify_sensors(session);
-    } else {
-        reveal(session);
-    }
 }
 
 pub(super) fn reveal(session: &Session) {

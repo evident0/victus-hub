@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn menu_ids_map_to_known_actions_only() {
-    assert_eq!(menu_action("show"), Some(Action::Toggle));
+    assert_eq!(menu_action("show"), Some(Action::Show));
     assert_eq!(menu_action("quit"), Some(Action::Quit));
     assert_eq!(menu_action("profile-0"), Some(Action::Profile(0)));
     assert_eq!(menu_action("profile-3"), None);

@@ -26,7 +26,6 @@ const UI_INTERFACE: &str = "org.freedesktop.Application";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiCommand {
     Show,
-    Toggle,
     Quit,
 }
 
@@ -257,13 +256,6 @@ fn fan_requests(start: &FanConfig, mode: FanMode) -> Vec<(String, FanConfig)> {
 fn control_ui(bus: &Connection, command: UiCommand) -> Result<(), String> {
     match command {
         UiCommand::Show => activate(bus),
-        UiCommand::Toggle => {
-            if name_has_owner(bus)? {
-                activate_action(bus, "tray-toggle")
-            } else {
-                activate(bus)
-            }
-        }
         UiCommand::Quit => {
             if name_has_owner(bus)? {
                 activate_action(bus, "tray-quit")
