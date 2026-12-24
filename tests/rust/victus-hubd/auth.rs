@@ -8,6 +8,7 @@ fn desktop(locked: bool) -> SessionInfo {
         locked,
         kind: "wayland".into(),
         seat: "seat0".into(),
+        greeter: false,
     }
 }
 
@@ -32,6 +33,8 @@ fn locked_or_missing_sessions_fail_closed() {
     assert!(peer.authorized);
     let text = "User=1000\nActive=yes\nRemote=no\nLockedHint=no\nType=wayland\nSeat=seat0\n";
     assert!(session_ok(1000, &parse_loginctl(text).unwrap()));
+    assert!(!parse_loginctl(&format!("{text}Class=user\n")).unwrap().greeter);
+    assert!(parse_loginctl(&format!("{text}Class=greeter\n")).unwrap().greeter);
 }
 
 #[test]

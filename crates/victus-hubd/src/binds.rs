@@ -5,7 +5,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use victus_core::{validate_shortcut, HubError, HubResult};
+use victus_core::{default_shortcut, validate_shortcut, HubError, HubResult};
 
 /// Per-user program shortcuts. Files are mode 0600 under the path the caller passes.
 #[derive(Debug, Clone)]
@@ -44,8 +44,16 @@ impl ProgramShortcuts {
         self.bindings.get(&uid)
     }
 
+    /// What the user chose. A cleared shortcut has key 0; without a choice it is
+    /// the OMEN key.
+    pub fn binding(&self, uid: u32) -> (Vec<i32>, i32) {
+        self.get(uid).cloned().unwrap_or_else(default_shortcut)
+    }
+
+    /// Whether the key could open the app for some user. `binding` tells for whom.
     pub fn matches_any(&self, mods: &[i32], key: i32) -> bool {
-        self.bindings.values().any(|(bound_mods, bound_key)| *bound_key == key && bound_mods == mods)
+        let default = default_shortcut();
+        self.bindings.values().chain([&default]).any(|(bound_mods, bound_key)| *bound_key == key && bound_mods == mods)
     }
 
     pub fn set(&mut self, uid: u32, mods: &[i32], key: i32) -> HubResult<()> {

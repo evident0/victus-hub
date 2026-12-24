@@ -251,7 +251,8 @@ fn verify_page_parity(session: &Session) {
     assert!(!session.built.power.apply.is_sensitive());
     assert!(session.built.power.freq_sliders.is_visible(), "unavailable frequency controls stay visible but disabled");
     assert!(!session.built.power.freq_sliders.is_sensitive());
-    assert!(!session.built.settings.shortcut_clear.is_sensitive());
+    assert!(session.built.settings.shortcut_clear.is_sensitive());
+    assert_eq!(session.built.settings.shortcut.text(), "Omen Key");
     for (index, name) in PAGE_NAMES.iter().enumerate() {
         show_page(session, index);
         snapshot_ui(session, name);

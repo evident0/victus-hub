@@ -65,7 +65,7 @@ pub use protocol::{
     ExtraSensor, SensorReading, SensorSnapshot,
 };
 pub use shortcuts::{
-    hardware_action, is_modifier, key_name, keybind_label, validate_shortcut, HardwareAction, HARDWARE_SHORTCUT_MODS,
+    default_shortcut, hardware_action, is_modifier, key_name, keybind_label, validate_shortcut, HardwareAction, HARDWARE_SHORTCUT_MODS,
     KEY_LEFTALT, KEY_LEFTCTRL, KEY_LEFTMETA, KEY_LEFTSHIFT,
 };
 pub use state::{

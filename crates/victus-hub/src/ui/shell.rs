@@ -152,9 +152,9 @@ fn migrate_legacy(model: &mut Model, socket: &Path) {
 }
 
 fn sync_saved_shortcut(model: &mut Model, socket: &Path) {
-    let text = std::fs::read_to_string(&model.host.conf_path).unwrap_or_default();
-    let settings = crate::legacy::settings(&text);
-    if !(settings.contains_key("programShortcut") || settings.contains_key("programShortcut/key")) { return; }
+    // Without a saved choice this sends the default, so that the daemon does what
+    // Settings shows. An unreadable file says nothing about the choice.
+    if std::fs::read_to_string(&model.host.conf_path).is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) { return; }
     let body = serde_json::json!({"mods": model.host.shortcut_mods, "key": model.host.shortcut_key});
     if let Err(error) = transact(socket, &format!("program-shortcut\t{body}"), Duration::from_secs(2)).and_then(|line| parse_status_response(&line)) {
         model.status = format!("Could not sync program shortcut: {error}");

@@ -9,6 +9,8 @@ pub const KEY_RIGHTALT: i32 = 100;
 pub const KEY_LEFTMETA: i32 = 125;
 pub const KEY_RIGHTMETA: i32 = 126;
 pub const KEY_FN: i32 = 464;
+/// `KEY_PROG2`, which hp-wmi reports for the OMEN key.
+pub const KEY_OMEN: i32 = 149;
 
 const MODIFIERS: &[i32] = &[
     KEY_LEFTCTRL,
@@ -81,9 +83,14 @@ pub fn is_modifier(code: i32) -> bool {
     MODIFIERS.contains(&code)
 }
 
+/// What opens the app until the user picks another key or clears it.
+pub fn default_shortcut() -> (Vec<i32>, i32) {
+    (Vec::new(), KEY_OMEN)
+}
+
 pub fn is_special_key(code: i32) -> bool {
     (59..=68).contains(&code)
-        || matches!(code, 87 | 88 | 138 | 148 | 149 | 171 | 202 | 203 | 226)
+        || matches!(code, 87 | 88 | 138 | 148 | KEY_OMEN | 171 | 202 | 203 | 226)
 }
 
 pub fn validate_shortcut(mods: &[i32], key: i32) -> HubResult<(Vec<i32>, i32)> {
@@ -128,7 +135,7 @@ pub fn key_name(code: i32) -> String {
         111 => "Delete".to_owned(),
         138 => "Help".to_owned(),
         148 => "Prog1".to_owned(),
-        149 => "Omen Key".to_owned(),
+        KEY_OMEN => "Omen Key".to_owned(),
         171 => "Config".to_owned(),
         172 => "Home Key".to_owned(),
         202 => "Prog3".to_owned(),

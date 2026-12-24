@@ -131,7 +131,7 @@ impl Default for HostView {
             power_supply: PathBuf::new(),
             conf_path: PathBuf::new(),
             shortcut_mods: Vec::new(),
-            shortcut_key: 0,
+            shortcut_key: victus_core::default_shortcut().1,
             mux: Vec::new(),
             mux_index: -1,
             product: String::new(),
@@ -279,7 +279,8 @@ fn read_trimmed(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty())
 }
 
-/// Read a legacy Qt QVariant shortcut or the `[programShortcut]` section.
+/// Read a legacy Qt QVariant shortcut or the `[programShortcut]` section. With
+/// neither, the user has not chosen and gets the default.
 pub fn program_shortcut_from_conf(text: &str) -> (Vec<i32>, i32) {
     let values = legacy::settings(text);
     if !values.contains_key("programShortcut/key") {
@@ -293,6 +294,7 @@ pub fn program_shortcut_from_conf(text: &str) -> (Vec<i32>, i32) {
         }
     }
     let mut section = false;
+    let mut chosen = false;
     let mut key = 0;
     let mut mods = Vec::new();
     let mut enabled = true;
@@ -300,6 +302,7 @@ pub fn program_shortcut_from_conf(text: &str) -> (Vec<i32>, i32) {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix('[') {
             section = rest.trim_end_matches(']').eq_ignore_ascii_case("programShortcut");
+            chosen |= section;
             continue;
         }
         if !section {
@@ -315,6 +318,7 @@ pub fn program_shortcut_from_conf(text: &str) -> (Vec<i32>, i32) {
             _ => {}
         }
     }
+    if !chosen { return victus_core::default_shortcut(); }
     if enabled { victus_core::validate_shortcut(&mods, key).unwrap_or_default() } else { (Vec::new(), 0) }
 }
 

@@ -33,3 +33,20 @@ fn shortcuts_stay_in_the_scratch_file_and_skip_root() {
     assert!(loaded.get(0).is_none());
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_omen_key_opens_the_app_until_the_user_chooses() {
+    let dir = offline_scratch("shortcut-default");
+    let path = dir.join("program-shortcuts.json");
+    let mut store = ProgramShortcuts::load(&path);
+    assert!(store.matches_any(&[], 149));
+    assert!(!store.matches_any(&[], 148) && !store.matches_any(&[KEY_LEFTCTRL], 149));
+    assert_eq!(store.binding(1000), (Vec::new(), 149));
+    store.set(1000, &[], 0).unwrap();
+    store.set(1001, &[KEY_LEFTCTRL], 24).unwrap();
+    let store = ProgramShortcuts::load(&path);
+    assert_eq!(store.binding(1000), (Vec::new(), 0), "a cleared shortcut came back");
+    assert_eq!(store.binding(1001), (vec![KEY_LEFTCTRL], 24));
+    assert_eq!(store.binding(1002), (Vec::new(), 149));
+    let _ = fs::remove_dir_all(dir);
+}

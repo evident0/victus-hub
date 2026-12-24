@@ -8,6 +8,8 @@ pub struct SessionInfo {
     pub locked: bool,
     pub kind: String,
     pub seat: String,
+    /// The login screen.
+    pub greeter: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +46,7 @@ pub fn parse_loginctl(stdout: &str) -> Option<SessionInfo> {
     let mut locked = None;
     let mut kind = None;
     let mut seat = None;
+    let mut greeter = false;
     for line in stdout.lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
         match key {
@@ -52,6 +55,7 @@ pub fn parse_loginctl(stdout: &str) -> Option<SessionInfo> {
             "Remote" => remote = Some(value != "no"),
             "LockedHint" => locked = Some(value != "no"),
             "Type" => kind = Some(value.to_owned()),
+            "Class" => greeter = value == "greeter",
             "Seat" => seat = Some(value.to_owned()),
             _ => {}
         }
@@ -63,6 +67,7 @@ pub fn parse_loginctl(stdout: &str) -> Option<SessionInfo> {
         locked: locked?,
         kind: kind?,
         seat: seat?,
+        greeter,
     })
 }
 

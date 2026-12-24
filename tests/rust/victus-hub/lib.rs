@@ -91,6 +91,12 @@ fn power_status_and_shortcut_conf_stay_on_the_given_text() {
     assert!(updated.contains("key=24"));
     assert!(updated.contains("mods=29"));
     assert_eq!(program_shortcut_from_conf(&updated).1, 24);
+
+    // A new user gets the OMEN key; one who cleared the shortcut keeps none.
+    assert_eq!(program_shortcut_from_conf(""), (Vec::new(), 149));
+    assert_eq!(program_shortcut_from_conf("[General]\nheight=680\n"), (Vec::new(), 149));
+    assert_eq!(program_shortcut_from_conf(&upsert_program_shortcut("", &[], 0)), (Vec::new(), 0));
+    assert_eq!(Model::offline(1).host.shortcut_key, 149);
 }
 
 #[test]

@@ -154,7 +154,7 @@ fn loginctl_session(session: &str) -> Option<victus_hubd::SessionInfo> {
     if session.is_empty() || session.chars().any(|ch| ch == '/' || ch.is_whitespace()) {
         return None;
     }
-    let args = ["show-session", session, "--no-pager", "-p", "User", "-p", "Active", "-p", "Remote", "-p", "LockedHint", "-p", "Type", "-p", "Seat"].map(str::to_owned);
+    let args = ["show-session", session, "--no-pager", "-p", "User", "-p", "Active", "-p", "Remote", "-p", "LockedHint", "-p", "Type", "-p", "Seat", "-p", "Class"].map(str::to_owned);
     let output = victus_hw::run_command_timeout(Path::new("/usr/bin/loginctl"), &args, Duration::from_secs(1))
         .ok()?;
     if output.status != 0 {
@@ -467,7 +467,7 @@ fn activate_program_shortcut(runtime: &Arc<Mutex<Runtime<SysPlatform>>>, mods: &
     impl Drop for ActivationGuard { fn drop(&mut self) { ACTIVATING.store(false, Ordering::Relaxed); } }
     let _guard = ActivationGuard;
     let Some(peer) = active_desktop_peer() else { return };
-    let matches = runtime.lock().expect("runtime lock").shortcuts.get(peer.uid).is_some_and(|(bound, bound_key)| bound.as_slice() == mods && *bound_key == key);
+    let matches = runtime.lock().expect("runtime lock").shortcuts.binding(peer.uid) == (mods.to_vec(), key);
     if !matches || peer.uid == 0 {
         return;
     }
@@ -513,7 +513,8 @@ fn active_desktop_peer() -> Option<Peer> {
     }
     let text = output.stdout;
     let session = text.lines().find_map(|line| line.strip_prefix("ActiveSession="))?.trim();
-    let info = loginctl_session(session)?;
+    // The login screen is a session of its own, and nobody is logged in there.
+    let info = loginctl_session(session).filter(|info| !info.greeter)?;
     let peer = Peer { uid: info.user, pid: 0, authorized: victus_hubd::session_ok(info.user, &info) };
     peer.authorized.then_some(peer)
 }

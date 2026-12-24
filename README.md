@@ -64,6 +64,8 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   you choose **Keep**.
 - **Sensors** — live CPU/GPU temperatures, fan RPM, power draw, and
   utilization.
+- **Open with a key** — the OMEN key opens the app. Choose another key, or none,
+  in Settings.
 - **Keyboard control shortcuts** Keyboard shortcuts for lighting and performance mode. 
 
 Settings persist under `~/.config/victus-hub/`.
