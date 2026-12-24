@@ -33,7 +33,8 @@ fn wire_sidebar(session: &Rc<Session>) {
         let Some(session) = weak.upgrade() else { return };
         let keyboard = session.model.borrow().host.keyboard;
         let height = f64::from(session.built.sidebar.height());
-        if let Some(page) = paint::nav_page(keyboard, height, x, y) { show_page(&session, page); }
+        // The download button does nothing yet.
+        if let Some(page) = paint::nav_page(keyboard, height, x, y).filter(|page| *page != paint::NAV_UPDATE) { show_page(&session, page); }
     });
     session.built.sidebar.add_controller(click);
     let weak = Rc::downgrade(session);
@@ -63,7 +64,7 @@ fn sidebar_hover(weak: &Weak<Session>, x: f64, y: f64) {
     let hover = paint::nav_page(keyboard, height, x, y);
     if session.hover.replace(hover) != hover {
         session.built.sidebar.set_cursor_from_name(hover.map(|_| "pointer"));
-        session.built.sidebar.set_tooltip_text(hover.map(|page| crate::PAGES[page]));
+        session.built.sidebar.set_tooltip_text(hover.map(|page| crate::PAGES.get(page).copied().unwrap_or("Update available")));
         session.built.sidebar.queue_draw();
     }
 }

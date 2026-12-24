@@ -583,3 +583,12 @@ fn per_key_and_white_keyboards_show_only_what_they_can_do() {
     session.light_at.set(None);
     quit(&session);
 }
+
+#[test]
+fn the_download_button_sits_right_above_settings() {
+    let buttons = paint::nav_buttons(true, 690.0);
+    let y = |page| buttons.iter().find(|button| button.page == page).unwrap().y;
+    assert!(y(4) < y(paint::NAV_UPDATE) && y(paint::NAV_UPDATE) < y(5));
+    assert_eq!(paint::nav_page(true, 690.0, 31.0, y(paint::NAV_UPDATE) + 5.0), Some(paint::NAV_UPDATE));
+    assert_eq!(paint::nav_page(true, 690.0, 31.0, y(5) + 5.0), Some(5));
+}

@@ -9,6 +9,9 @@ const RAIL: f64 = 62.0;
 const BUTTON: f64 = 42.0;
 const STEP: f64 = 46.0;
 
+/// The download button. It sits among the pages but does not open one.
+pub const NAV_UPDATE: usize = 6;
+
 pub struct NavButton {
     pub page: usize,
     pub x: f64,
@@ -26,7 +29,9 @@ pub fn nav_buttons(keyboard: bool, height: f64) -> Vec<NavButton> {
     for (index, page) in pages.into_iter().enumerate() {
         buttons.push(NavButton { page, x, y: 20.0 + index as f64 * STEP });
     }
-    buttons.push(NavButton { page: 5, x, y: (height - 20.0 - BUTTON).max(20.0) });
+    let settings = (height - 20.0 - BUTTON).max(20.0);
+    buttons.push(NavButton { page: NAV_UPDATE, x, y: settings - STEP });
+    buttons.push(NavButton { page: 5, x, y: settings });
     buttons
 }
 
@@ -52,7 +57,9 @@ pub fn sidebar_with_pill(cr: &Context, width: f64, height: f64, keyboard: bool, 
         let _ = cr.fill();
     }
     for button in buttons {
-        let color = if button.page == selected {
+        let color = if button.page == NAV_UPDATE {
+            if hover == Some(NAV_UPDATE) { "#6BA6FF" } else { "#3F8CFF" }
+        } else if button.page == selected {
             "#EDEDED"
         } else if hover == Some(button.page) {
             "#969696"
@@ -125,6 +132,16 @@ fn icon(cr: &Context, page: usize) {
             let _ = cr.new_sub_path();
             let _ = cr.arc(12.0, 17.7, 2.2, 0.0, std::f64::consts::TAU);
             let _ = cr.fill();
+        }
+        NAV_UPDATE => {
+            let _ = cr.move_to(12.0, 3.0);
+            let _ = cr.line_to(12.0, 15.5);
+            let _ = cr.move_to(6.5, 10.0);
+            let _ = cr.line_to(12.0, 15.5);
+            let _ = cr.line_to(17.5, 10.0);
+            let _ = cr.move_to(4.5, 20.5);
+            let _ = cr.line_to(19.5, 20.5);
+            stroke_only(cr, 2.0);
         }
         _ => gear(cr),
     }
