@@ -317,6 +317,8 @@ pub fn message_dialog(parent: &impl IsA<gtk4::Window>, title: &str, text: &str, 
     }
     content.append(&actions);
     window.set_child(Some(&content));
+    // Otherwise the text gets the focus, and GTK selects all of it.
+    if let Some((_, button)) = buttons.first() { gtk4::prelude::GtkWindowExt::set_focus(&window, Some(button)); }
     let keys = gtk4::EventControllerKey::new();
     let weak = window.downgrade();
     keys.connect_key_pressed(move |_, key, _, _| {

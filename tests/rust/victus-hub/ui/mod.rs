@@ -171,7 +171,11 @@ fn verify_undervolt_trial(session: &Session) {
     session.model.borrow_mut().host.undervolt = (-20, -10);
     control_result(session, ControlRequest::Undervolt(-90, -10), Ok(format!("{}applied", victus_core::UNDERVOLT_TRIAL)));
     assert_eq!(session.model.borrow().host.undervolt, (-20, -10), "an unconfirmed undervolt was saved");
-    asked().expect("trial question").close();
+    let question = asked().expect("trial question");
+    settle_ui();
+    let focus = gtk4::prelude::GtkWindowExt::focus(&question).expect("focused button");
+    assert!(focus.is::<gtk4::Button>(), "the text has the focus, which selects it");
+    question.close();
     let (kind, result) = loop {
         // Changing pages has queued other events.
         if let BackgroundEvent::Control(kind, result) = session.events_rx.borrow().recv_timeout(Duration::from_secs(5)).unwrap() { break (kind, result); }
