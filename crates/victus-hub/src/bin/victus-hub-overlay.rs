@@ -50,7 +50,8 @@ fn attach(window: &gtk4::ApplicationWindow, place: &Place) -> Result<(), String>
         // Without an edge on either side, it is in the middle.
         Place::Edge { across, down, monitor } => {
             window.set_keyboard_mode(KeyboardMode::None);
-            window.set_exclusive_zone(0);
+            // At the monitor's edge, above a taskbar.
+            window.set_exclusive_zone(-1);
             window.set_monitor(monitor.as_ref());
             window.set_margin(Edge::Left, 0);
             window.set_margin(Edge::Top, 0);

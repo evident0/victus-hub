@@ -96,21 +96,20 @@ fn place_cases() -> Value {
         let name = Spot::EDGES.into_iter().find(|(edge, _)| *edge == spot).map_or("free", |(_, name)| name);
         json!({"corner": name, "x": x, "y": y})
     };
-    let monitor = (1919, 1080);
     let mut cases = Vec::new();
-    for area in [Area { x: 0, y: 32, width: 1919, height: 1048 }, Area { x: 67, y: 0, width: 1852, height: 1035 }] {
+    for monitor in [(1919, 1080), (2560, 1441)] {
         for size in [(259, 281), (904, 58), (2100, 60)] {
             let panel = Area { x: 1515, y: 24, width: 380, height: 541 };
             let free = [Spot::At(0, 0), Spot::At(1700, 400), Spot::At(9000, 9000)];
             for spot in Spot::EDGES.into_iter().map(|(spot, _)| spot).chain(free) {
-                let at = place(spot, size, monitor, area);
+                let at = place(spot, size, monitor);
                 let own = if let Spot::At(x, y) = spot { (x, y) } else { (0, 0) };
                 let moves = [(3.0, -5.4), (-28.0, 9.0), (-60.0, 70.0), (300.0, 10.0), (-820.0, -380.0), (4000.0, 4000.0)].map(|by| {
-                    let moved = drag(at, by, size, monitor, area);
+                    let moved = drag(at, by, size, monitor);
                     let after = corner(moved.spot, moved.at);
                     json!({"by": by, "corner": after["corner"], "at": moved.at, "outline": moved.outline})
                 });
-                cases.push(json!({"spot": corner(spot, own), "size": size, "monitor": monitor, "area": [area.x, area.y, area.width, area.height],
+                cases.push(json!({"spot": corner(spot, own), "size": size, "monitor": monitor,
                     "at": at, "panel": [panel.x, panel.y, panel.width, panel.height], "beside": beside(at, size, &[panel]), "moves": moves}));
             }
         }
@@ -157,11 +156,11 @@ fn the_extension_agrees_with_this_program() {
             same(Settings.readoutRows(show, sensors, '17:05').map(({{name, value, level, details}}) => [name, value, level, details]), rows);
             same([...Settings.sensorKeys(show)].sort(), keys.sort());
         }}
-        for (const {{spot, size, monitor, area, at, panel, beside: moved, moves}} of {places}) {{
-            same(place(spot, size, monitor, area), at);
+        for (const {{spot, size, monitor, at, panel, beside: moved, moves}} of {places}) {{
+            same(place(spot, size, monitor), at);
             same(beside(at, size, [panel]), moved);
             for (const {{by, corner, at: end, outline}} of moves) {{
-                const result = drag(at, by, size, monitor, area);
+                const result = drag(at, by, size, monitor);
                 same([result.corner, result.at, result.outline], [corner, end, outline]);
             }}
         }}

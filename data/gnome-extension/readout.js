@@ -312,7 +312,6 @@ export class Readout {
         this._measure = new Cairo.Context(new Cairo.ImageSurface(Cairo.Format.A8, 1, 1));
 
         addAbove(this._area);
-        this._placeId = global.display.connect('workareas-changed', () => this._place());
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => {
             // The open overlay keeps its place too.
             if (!this._panel)
@@ -330,7 +329,6 @@ export class Readout {
         this._sampler.delete(this);
         GLib.source_remove(this._timerId);
         this._frames?.destroy();
-        global.display.disconnect(this._placeId);
         Main.layoutManager.disconnect(this._monitorsId);
         this._showOutline(null);
         this._canvas.destroy();
@@ -397,24 +395,21 @@ export class Readout {
         this._place();
     }
 
-    /** The size with the margin, the monitor, and what bars and docks leave of it. */
+    /** The size with the margin, and that of the monitor. */
     _space() {
         const factor = scale();
-        const {x, y, width, height, index} = this._monitor;
-        const free = Main.layoutManager.getWorkAreaForMonitor(index);
-        const whole = numbers => numbers.map(number => Math.round(number / factor));
+        const {width, height} = this._monitor;
         return [
             [this._canvas.width, this._canvas.height].map(length => Math.ceil(length / factor) + 2 * MARGIN),
-            whole([width, height]),
-            whole([free.x - x, free.y - y, free.width, free.height]),
+            [width, height].map(length => Math.round(length / factor)),
         ];
     }
 
     _shownAt() {
         if (this._dragged)
             return this._dragged.at;
-        const [size, monitor, area] = this._space();
-        const at = place(this._settings, size, monitor, area);
+        const [size, monitor] = this._space();
+        const at = place(this._settings, size, monitor);
         // To know where the panel is, GNOME has to lay it out at once, which
         // takes longer than everything else here. It is always on the right.
         const near = this._panel && at[0] + size[0] > monitor[0] / 2;

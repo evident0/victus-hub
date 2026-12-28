@@ -260,10 +260,9 @@ class Overlay {
         this._customize.connect('clicked', () => this._toggleChoices());
         head.add_child(this._customize);
         this._panel.add_child(head);
-        const [corners, cornerButtons] = segment([['off', 'Off'], ...Settings.CORNERS], key =>
-            this._setReadout(key === 'off' ? {pinned: false} : {pinned: true, corner: key}));
-        this._corners = cornerButtons;
-        this._panel.add_child(corners);
+        const [pins, pinButtons] = segment([[false, 'Off'], [true, 'On']], pinned => this._setReadout({pinned}));
+        this._pins = pinButtons;
+        this._panel.add_child(pins);
         this._markReadout();
     }
 
@@ -277,8 +276,8 @@ class Overlay {
     }
 
     _markReadout() {
-        const {pinned, corner} = this._readout;
-        mark(this._corners, pinned ? corner : 'off');
+        const {pinned} = this._readout;
+        mark(this._pins, pinned);
         this._readoutTitle.text = pinned ? 'Pinned readout · drag to move' : 'Pinned readout';
         this._choices?.mark(this._readout);
         this._customize.opacity = pinned ? 255 : 0;

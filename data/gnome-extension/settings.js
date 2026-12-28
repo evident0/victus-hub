@@ -9,15 +9,6 @@ import {SENSORS} from './sensors.js';
 
 Gio._promisify(Gio.File.prototype, 'replace_contents_bytes_async', 'replace_contents_finish');
 
-/** The places with a button. */
-export const CORNERS = [
-    ['top-left', '↖', 'Top left'],
-    ['top', '↑', 'Top'],
-    ['top-right', '↗', 'Top right'],
-    ['bottom-left', '↙', 'Bottom left'],
-    ['bottom', '↓', 'Bottom'],
-    ['bottom-right', '↘', 'Bottom right'],
-];
 /** How solid the panel behind the numbers is, in percent. */
 export const BACKGROUNDS = [0, 25, 50, 75, 100];
 /** A big frame rate with a row for each part, or one slim strip. */

@@ -43,6 +43,6 @@ timer.timeout.connect(() => {
     // The clock can be set back.
     const ago = times.map(time => Math.max(0, now - time));
     times = [];
-    callDBus(SERVICE, "/io/github/evident0/VictusHub/Frames", "io.github.evident0.VictusHub.Script", "Show", [number, now, ...ago].join(" "));
+    callDBus(SERVICE, "/io/github/evident0/VictusHub/Frames", "io.github.evident0.VictusHub.Frames", "Show", [number, now, ...ago].join(" "));
 });
 timer.start();

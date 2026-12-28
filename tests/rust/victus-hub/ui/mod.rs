@@ -721,8 +721,8 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     let chosen = std::rc::Rc::new(std::cell::Cell::new(start));
     let seen = std::rc::Rc::clone(&chosen);
     panel.connect_readout(start, move |settings| { seen.set(settings); Ok(()) });
-    assert!(on(&panel.spots[0]) && !panel.customize.is_sensitive());
-    panel.spots[6].emit_clicked();
+    assert!(on(&panel.pins[0]) && !panel.customize.is_sensitive());
+    panel.pins[1].emit_clicked();
     panel.customize.emit_clicked();
     {
         let choices = panel.choices.borrow();
@@ -734,11 +734,11 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
         assert!(on(&choices.layouts[1]) && on(&choices.sizes[2]) && on(&choices.backgrounds[1]) && !on(&choices.backgrounds[3]));
     }
     let wanted = readout::Settings {
-        pinned: true, spot: readout::Spot::BottomRight, background: 25, layout: readout::Layout::Line, size: readout::TextSize::Large, ..start
+        pinned: true, background: 25, layout: readout::Layout::Line, size: readout::TextSize::Large, ..start
     };
     assert_eq!(chosen.get(), wanted);
-    assert!(on(&panel.spots[6]) && !on(&panel.spots[0]));
-    panel.spots[0].emit_clicked();
+    assert!(on(&panel.pins[1]) && !on(&panel.pins[0]));
+    panel.pins[0].emit_clicked();
     assert_eq!(chosen.get(), readout::Settings { pinned: false, ..wanted });
     assert!(panel.choices.borrow().is_none() && panel.side.borrow().is_none(), "choices for no readout");
     let seen = std::rc::Rc::clone(&chosen);
@@ -801,8 +801,8 @@ fn verify_moving_the_readout(
     panel: &std::rc::Rc<overlay::Panel>, readout: &readout_view::Readout, chosen: &std::cell::Cell<readout::Settings>, wait: &dyn Fn(&dyn Fn() -> bool),
 ) {
     use readout::Spot;
-    panel.spots[1].emit_clicked();
-    let holder = panel.hold_readout(|| None);
+    panel.pins[1].emit_clicked();
+    let holder = panel.holder();
     readout.window.set_child(None::<&gtk4::Widget>);
     holder.hold(&readout.area, Spot::TopLeft);
     let layer = readout.area.parent().expect("the panel's window");
@@ -816,11 +816,9 @@ fn verify_moving_the_readout(
     assert_eq!(chosen.get().spot, Spot::TopLeft, "a click moved the readout");
     holder.drag_by((0.0, 60.0));
     assert_eq!(chosen.get().spot, Spot::At(0, 60));
-    assert!(panel.spots.iter().all(|button| !button.has_css_class("on")), "a button for a place without one");
     wait(&|| at() == (0, 60));
     holder.drag_by((10.0, -45.0));
     assert_eq!(chosen.get().spot, Spot::TopLeft, "it did not snap");
-    assert!(panel.spots[1].has_css_class("on"));
     wait(&|| at() == (0, 0));
     holder.release();
     assert!(readout.area.parent().is_none());

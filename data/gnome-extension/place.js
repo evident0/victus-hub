@@ -28,18 +28,17 @@ function keep([x, y], [width, height], monitor) {
     return [Math.max(0, Math.min(x, monitor[0] - width)), Math.max(0, Math.min(y, monitor[1] - height))];
 }
 
-/** `area` is the monitor without the top bar and docks: x, y, width, height. */
-function atEdge([across, down], [width, height], area) {
+function atEdge([across, down], [width, height], monitor) {
     // Half a pixel goes up, as in KWin.
     const part = (free, side) => Math.floor((free * (side + 1) + 1) / 2);
-    return [area[0] + part(area[2] - width, across), area[1] + part(area[3] - height, down)];
+    return [part(monitor[0] - width, across), part(monitor[1] - height, down)];
 }
 
 /** The closest place at an edge, and the square of the distance. */
-function closest(at, size, area) {
+function closest(at, size, monitor) {
     let best = null;
     for (const [corner, sides] of Object.entries(EDGES)) {
-        const [x, y] = atEdge(sides, size, area);
+        const [x, y] = atEdge(sides, size, monitor);
         const distance = (x - at[0]) ** 2 + (y - at[1]) ** 2;
         if (!best || distance < best.distance)
             best = {corner, at: [x, y], distance};
@@ -47,7 +46,7 @@ function closest(at, size, area) {
     return best;
 }
 
-/** Left of what it would cover, so that both can be used. */
+/** Left of the boxes it would cover, so that both can be used. A box is x, y, width, height. */
 export function beside([left, y], [width, height], others) {
     let x = left;
     for (const other of others.map(box => box.map(Math.round))) {
@@ -57,17 +56,17 @@ export function beside([left, y], [width, height], others) {
     return [Math.max(0, x), y];
 }
 
-export function place({corner, x, y}, size, monitor, area) {
-    return corner === FREE ? keep([x, y], size, monitor) : atEdge(EDGES[corner], size, area);
+export function place({corner, x, y}, size, monitor) {
+    return corner === FREE ? keep([x, y], size, monitor) : atEdge(EDGES[corner], size, monitor);
 }
 
 /**
  * Where a readout goes that was at `start` and is dragged this far. `outline`
  * is the place at an edge it has or is close to, or null.
  */
-export function drag(start, [right, down], size, monitor, area) {
+export function drag(start, [right, down], size, monitor) {
     const at = keep([Math.round(start[0] + right), Math.round(start[1] + down)], size, monitor);
-    const edge = closest(at, size, area);
+    const edge = closest(at, size, monitor);
     const outline = edge.distance <= NEAR ** 2 ? edge.at : null;
     if (edge.distance <= SNAP ** 2)
         return {corner: edge.corner, at: edge.at, outline};

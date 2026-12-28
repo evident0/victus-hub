@@ -27,8 +27,6 @@ pub(crate) struct Area {
 }
 
 impl Area {
-    pub(super) fn whole((width, height): (i32, i32)) -> Self { Self { x: 0, y: 0, width, height } }
-
     fn overlaps(self, other: Self) -> bool {
         self.x < other.x + other.width && other.x < self.x + self.width && self.y < other.y + other.height && other.y < self.y + self.height
     }
@@ -39,18 +37,17 @@ fn keep((x, y): (i32, i32), size: (i32, i32), monitor: (i32, i32)) -> (i32, i32)
     (x.min(monitor.0 - size.0).max(0), y.min(monitor.1 - size.1).max(0))
 }
 
-/// The top left corner of a readout at an edge of `area`, which is the monitor
-/// without the desktop's own panels.
-fn at_edge((across, down): (i32, i32), size: (i32, i32), area: Area) -> (i32, i32) {
+/// The top left corner of a readout at an edge.
+fn at_edge((across, down): (i32, i32), size: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
     // Half a pixel goes up, as in KWin.
     let part = |free: i32, side: i32| (free * (side + 1) + 1).div_euclid(2);
-    (area.x + part(area.width - size.0, across), area.y + part(area.height - size.1, down))
+    (part(monitor.0 - size.0, across), part(monitor.1 - size.1, down))
 }
 
 /// The closest place at an edge, where that is, and the square of the distance.
-fn closest(at: (i32, i32), size: (i32, i32), area: Area) -> (Spot, (i32, i32), i32) {
+fn closest(at: (i32, i32), size: (i32, i32), monitor: (i32, i32)) -> (Spot, (i32, i32), i32) {
     Spot::EDGES.into_iter().map(|(spot, _)| {
-        let place = at_edge(spot.sides(), size, area);
+        let place = at_edge(spot.sides(), size, monitor);
         (spot, place, (place.0 - at.0).pow(2) + (place.1 - at.1).pow(2))
     }).min_by_key(|(_, _, distance)| *distance).expect("a place")
 }
@@ -64,10 +61,10 @@ pub(crate) fn beside(at: (i32, i32), size: (i32, i32), others: &[Area]) -> (i32,
     (x.max(0), at.1)
 }
 
-pub(crate) fn place(spot: Spot, size: (i32, i32), monitor: (i32, i32), area: Area) -> (i32, i32) {
+pub(crate) fn place(spot: Spot, size: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
     match spot {
         Spot::At(x, y) => keep((x, y), size, monitor),
-        edge => at_edge(edge.sides(), size, area),
+        edge => at_edge(edge.sides(), size, monitor),
     }
 }
 
@@ -80,9 +77,9 @@ pub(crate) struct Moved {
     pub(crate) outline: Option<(i32, i32)>,
 }
 
-pub(crate) fn drag(start: (i32, i32), (right, down): (f64, f64), size: (i32, i32), monitor: (i32, i32), area: Area) -> Moved {
+pub(crate) fn drag(start: (i32, i32), (right, down): (f64, f64), size: (i32, i32), monitor: (i32, i32)) -> Moved {
     let at = keep((round_i32(f64::from(start.0) + right), round_i32(f64::from(start.1) + down)), size, monitor);
-    let (spot, edge, distance) = closest(at, size, area);
+    let (spot, edge, distance) = closest(at, size, monitor);
     let outline = (distance <= NEAR * NEAR).then_some(edge);
     if distance <= SNAP * SNAP { Moved { spot, at: edge, outline } } else { Moved { spot: Spot::At(at.0, at.1), at, outline } }
 }
@@ -107,17 +104,13 @@ pub(super) struct Holder {
     outline: gtk4::Box,
     spot: Cell<Spot>,
     drag: RefCell<Option<Drag>>,
-    /// The monitor without the desktop's own panels.
-    area: Box<dyn Fn() -> Option<Area>>,
     /// What the readout must not cover.
     others: Box<dyn Fn() -> Vec<Area>>,
     dropped: Box<dyn Fn(Spot)>,
 }
 
 impl Holder {
-    pub(super) fn new(
-        layer: &gtk4::Overlay, area: impl Fn() -> Option<Area> + 'static, others: impl Fn() -> Vec<Area> + 'static, dropped: impl Fn(Spot) + 'static,
-    ) -> Rc<Self> {
+    pub(super) fn new(layer: &gtk4::Overlay, others: impl Fn() -> Vec<Area> + 'static, dropped: impl Fn(Spot) + 'static) -> Rc<Self> {
         let outline = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         outline.add_css_class("readout-outline");
         outline.set_can_target(false);
@@ -125,7 +118,7 @@ impl Holder {
         layer.add_overlay(&outline);
         let holder = Rc::new(Self {
             layer: layer.clone(), held: RefCell::default(), outline, spot: Cell::default(), drag: RefCell::default(),
-            area: Box::new(area), others: Box::new(others), dropped: Box::new(dropped),
+            others: Box::new(others), dropped: Box::new(dropped),
         });
         let weak = Rc::downgrade(&holder);
         layer.connect_get_child_position(move |_, child| weak.upgrade()?.position(child));
@@ -133,8 +126,6 @@ impl Holder {
     }
 
     fn monitor(&self) -> (i32, i32) { (self.layer.width(), self.layer.height()) }
-
-    fn area(&self) -> Area { (self.area)().unwrap_or_else(|| Area::whole(self.monitor())) }
 
     fn position(&self, child: &gtk4::Widget) -> Option<gtk4::gdk::Rectangle> {
         let held = self.held.borrow();
@@ -152,7 +143,7 @@ impl Holder {
 
     fn shown_at(&self, size: (i32, i32)) -> (i32, i32) {
         if let Some(moved) = self.drag.borrow().as_ref().and_then(|drag| drag.now) { return moved.at; }
-        beside(place(self.spot.get(), size, self.monitor(), self.area()), size, &(self.others)())
+        beside(place(self.spot.get(), size, self.monitor()), size, &(self.others)())
     }
 
     /// Show the readout at its place, or move it there.
@@ -178,7 +169,7 @@ impl Holder {
         self.layer.remove_overlay(&widget);
     }
 
-    pub(super) fn arrange(&self) { self.layer.queue_allocate(); }
+    fn arrange(&self) { self.layer.queue_allocate(); }
 
     fn gesture(self: &Rc<Self>) -> GestureDrag {
         // The readout moves along, so places are taken in the window.
@@ -213,7 +204,7 @@ impl Holder {
             let Some(state) = state.as_mut() else { return };
             let by = (x - state.from.0, y - state.from.1);
             if state.now.is_none() && by.0.abs().max(by.1.abs()) < LEAST { return; }
-            state.now.insert(drag(state.start, by, size, self.monitor(), self.area())).outline.is_some()
+            state.now.insert(drag(state.start, by, size, self.monitor())).outline.is_some()
         };
         self.outline.set_visible(near);
         self.arrange();

@@ -266,9 +266,9 @@ journalctl -u victus-hubd -f -o cat
 Turn on **Overlay** in Settings, then press Shift + F2. Press it again, press
 Escape, or click beside the panel to close it. It is off by default.
 
-**Pinned readout** in the panel keeps small numbers at the edge you choose. It
-stays after the panel is closed and after the next login. Clicks and keys go to
-the app behind it, so press Shift + F2 to move, change or unpin it.
+**Pinned readout** in the panel keeps small numbers on the screen. It stays after
+the panel is closed and after the next login. Clicks and keys go to the app behind
+it, so press Shift + F2 to move or change it, or to turn it off.
 
 While the panel is open, drag the readout anywhere on that monitor. It snaps to
 the corners and to the middle of each edge, where it also stays when its size

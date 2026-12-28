@@ -4,7 +4,7 @@ use super::*;
 fn the_script_knows_whom_to_tell() {
     let script = crate::ui::kwin::fill_in(SCRIPT, ":1.42", 77);
     assert!(script.contains("\":1.42\"") && script.contains("Number(\"77\")") && !script.contains('@'));
-    for name in [PATH, "io.github.evident0.VictusHub.Script", "\"Show\""] {
+    for name in [PATH, "io.github.evident0.VictusHub.Frames", "\"Show\""] {
         assert!(script.contains(name), "{name}");
     }
 }

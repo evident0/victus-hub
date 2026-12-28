@@ -35,11 +35,6 @@ impl Spot {
         (Self::TopLeft, "top-left"), (Self::Top, "top"), (Self::TopRight, "top-right"), (Self::Left, "left"), (Self::Right, "right"),
         (Self::BottomLeft, "bottom-left"), (Self::Bottom, "bottom"), (Self::BottomRight, "bottom-right"),
     ];
-    /// The places with a button.
-    pub(super) const BUTTONS: [(Self, &str, &str); 6] = [
-        (Self::TopLeft, "↖", "Top left"), (Self::Top, "↑", "Top"), (Self::TopRight, "↗", "Top right"),
-        (Self::BottomLeft, "↙", "Bottom left"), (Self::Bottom, "↓", "Bottom"), (Self::BottomRight, "↘", "Bottom right"),
-    ];
 
     /// -1 is left or top, 0 the middle, and 1 right or bottom.
     pub(super) fn sides(self) -> (i32, i32) {
