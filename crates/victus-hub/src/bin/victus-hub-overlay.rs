@@ -20,6 +20,14 @@ fn main() -> ExitCode {
     }
 }
 
+/// KDE takes the kind of a window from this name. It makes those of an unknown
+/// kind grow when they open and shrink when they close, and fades the ones of
+/// an on-screen display. A utility window is there at once.
+fn namespace() -> &'static str {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|names| names.split(':').any(|name| name == "KDE"));
+    if kde { "utility" } else { "victus-hub-overlay" }
+}
+
 /// Put a window above all others, fullscreen ones included, or move it.
 fn attach(window: &gtk4::ApplicationWindow, place: &Place) -> Result<(), String> {
     if !gtk4_layer_shell::is_supported() {
@@ -27,7 +35,7 @@ fn attach(window: &gtk4::ApplicationWindow, place: &Place) -> Result<(), String>
     }
     if !window.is_layer_window() {
         window.init_layer_shell();
-        window.set_namespace(Some("victus-hub-overlay"));
+        window.set_namespace(Some(namespace()));
         window.set_layer(Layer::Overlay);
     }
     let edges = match place {
