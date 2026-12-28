@@ -32,6 +32,7 @@ impl Control {
     async fn set_overlay(&self, enabled: bool, #[zbus(connection)] bus: &zbus::Connection) -> fdo::Result<()> {
         bind(bus, enabled).await.map_err(fdo::Error::Failed)?;
         self.enabled.store(enabled, Ordering::Relaxed);
+        report(launch(Some(if enabled { "--readout" } else { "--quit" })));
         Ok(())
     }
 }
@@ -48,6 +49,10 @@ pub fn start(bus: &Connection) -> Result<(), String> {
     let presses = signals(bus, "org.kde.kglobalaccel.Component", "globalShortcutPressed", COMPONENT)?;
     let owners = signals(bus, "org.freedesktop.DBus", "NameOwnerChanged", SERVICE)?;
     spawn("victus-tray-overlay", move || follow_key(presses));
+    if enabled.load(Ordering::Relaxed) {
+        // It shows only a readout that was left pinned.
+        report(launch(Some("--readout")));
+    }
     let bus = bus.clone();
     spawn("victus-tray-overlay-key", move || {
         restore(&bus, &enabled);
@@ -125,16 +130,23 @@ fn follow_key(presses: MessageIterator) {
         }
         // A held key repeats on some versions.
         let repeated = last.replace(Instant::now()).is_some_and(|last| last.elapsed() < Duration::from_millis(200));
-        if !repeated && let Err(error) = toggle() {
-            eprintln!("victus-hub-tray: overlay: {error}");
+        if !repeated {
+            report(launch(None));
         }
     }
 }
 
-/// Starting the program again closes the overlay.
-fn toggle() -> Result<(), String> {
+fn report(result: Result<(), String>) {
+    if let Err(error) = result {
+        eprintln!("victus-hub-tray: overlay: {error}");
+    }
+}
+
+/// Without an option it opens the panel, or closes the open one.
+fn launch(option: Option<&str>) -> Result<(), String> {
     let program = program(std::env::current_exe().ok().as_deref());
     let mut child = Command::new(program)
+        .args(option)
         // As in the app's launcher.
         .env("GSK_RENDERER", "cairo")
         .stdin(Stdio::null())

@@ -19,6 +19,7 @@ mod labels;
 mod maintenance;
 pub mod overlay;
 mod overlay_setting;
+pub mod readout;
 mod readings;
 mod session;
 mod shell;

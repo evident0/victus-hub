@@ -398,7 +398,13 @@ window.victus list.sensors > row:hover,
 window.victus list.sensors > row:selected { background: #202020; }
 window.victus list.sensors label.mono { color: #ededed; }
 window.victus list.sensors label.hot { color: #ff4444; }
-window.victus.overlay { background: transparent; }
+window.victus.overlay,
+window.victus.readout { background: transparent; }
+@keyframes overlay-in { from { opacity: 0; } }
+window.victus .overlay-space {
+  background: rgba(0, 0, 0, 0.35);
+  animation: overlay-in 150ms ease-out;
+}
 window.victus .overlay-panel {
   background: rgba(22, 22, 22, 0.95);
   border: 1px solid #343434;
@@ -425,3 +431,20 @@ window.victus progressbar > trough { background: #313131; }
 window.victus .overlay-panel.eco progressbar > trough > progress { background: #2fbf8f; }
 window.victus .overlay-panel.balanced progressbar > trough > progress { background: #3f8cff; }
 window.victus .overlay-panel.performance progressbar > trough > progress { background: #e2572c; }
+window.victus .readout-panel {
+  border-radius: 8px;
+  margin: 12px;
+  padding: 8px 12px;
+}
+window.victus .readout-panel label {
+  font-size: 13px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+window.victus .readout-panel label.readout-name { color: #a8a8a8; }
+window.victus .readout-panel label.hot { color: #ff4444; }
+window.victus .readout-panel.shade-25 { background: rgba(22, 22, 22, 0.25); }
+window.victus .readout-panel.shade-50 { background: rgba(22, 22, 22, 0.5); }
+window.victus .readout-panel.shade-75 { background: rgba(22, 22, 22, 0.75); }
+window.victus .readout-panel.shade-100 { background: #161616; }

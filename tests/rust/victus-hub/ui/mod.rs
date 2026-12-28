@@ -716,6 +716,19 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     assert_eq!(requests.recv_timeout(Duration::from_secs(1)).unwrap(), "set-profile\t0");
     assert!(panel.status.is_visible() && panel.status.text().contains("pending"));
     assert!(on(&panel.profiles[2]), "a refused choice was marked");
+
+    let start = readout::Settings { pinned: false, corner: readout::Corner::TopLeft, background: 75 };
+    let chosen = std::rc::Rc::new(std::cell::Cell::new(start));
+    let seen = std::rc::Rc::clone(&chosen);
+    panel.connect_readout(start, move |settings| { seen.set(settings); Ok(()) });
+    assert!(on(&panel.corners[0]) && !panel.background_row.get_visible());
+    panel.corners[4].emit_clicked();
+    panel.backgrounds[1].emit_clicked();
+    assert_eq!(chosen.get(), readout::Settings { pinned: true, corner: readout::Corner::BottomRight, background: 25 });
+    assert!(on(&panel.corners[4]) && !on(&panel.corners[0]) && on(&panel.backgrounds[1]) && panel.background_row.get_visible());
+    panel.corners[0].emit_clicked();
+    assert_eq!(chosen.get(), readout::Settings { pinned: false, corner: readout::Corner::BottomRight, background: 25 });
+    assert!(!panel.background_row.get_visible());
     window.destroy();
     let _ = std::fs::remove_dir_all(scratch);
 }

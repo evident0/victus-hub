@@ -11,10 +11,12 @@ use gtk4::prelude::*;
 
 pub(crate) const UUID: &str = "victus-hub@evident0.github.io";
 
-const FILES: [(&str, &str); 4] = [
+const FILES: [(&str, &str); 6] = [
     ("metadata.json", include_str!("../../../data/gnome-extension/metadata.json")),
     ("extension.js", include_str!("../../../data/gnome-extension/extension.js")),
     ("daemon.js", include_str!("../../../data/gnome-extension/daemon.js")),
+    ("readout.js", include_str!("../../../data/gnome-extension/readout.js")),
+    ("settings.js", include_str!("../../../data/gnome-extension/settings.js")),
     ("stylesheet.css", include_str!("../../../data/gnome-extension/stylesheet.css")),
 ];
 
@@ -29,16 +31,19 @@ pub(crate) fn is_installed(directory: &Path) -> bool {
     directory.join("metadata.json").is_file()
 }
 
-/// Write the files that are missing or from another version.
-pub(crate) fn install(directory: &Path) -> Result<(), String> {
+/// Write the files that are missing or from another version, and tell whether
+/// there were any.
+pub(crate) fn install(directory: &Path) -> Result<bool, String> {
     let fail = |error: std::io::Error| format!("Could not install the GNOME extension: {error}");
     fs::create_dir_all(directory).map_err(fail)?;
+    let mut changed = false;
     for (name, text) in FILES {
         let path = directory.join(name);
         if fs::read_to_string(&path).is_ok_and(|present| present == text) { continue; }
         fs::write(&path, text).map_err(fail)?;
+        changed = true;
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// GNOME's list of extensions, or `None` where GNOME Shell is not installed.

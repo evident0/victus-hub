@@ -20,48 +20,140 @@ use victus_core::{
 
 use super::labels::{accent_rgb, fan_mode_from_key, mode_name};
 use super::readings::{temp_text, vital_detail};
+use super::readout::{settings_path, Corner, Readout, Settings, BACKGROUNDS};
 use super::shell::{configure_font_rendering, have_display, install_css, prepare_fonts};
 use super::widgets;
 
 const APP_ID: &str = "io.github.evident0.VictusHub.Overlay";
 
-/// Open the overlay, or close the one that is open. `attach` puts the window
-/// above all others.
-pub fn run(attach: impl Fn(&gtk4::ApplicationWindow) -> Result<(), String> + 'static) -> Result<(), String> {
+/// Where `attach` puts a window: above all others in both cases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Over the whole monitor, with the keyboard and the mouse.
+    Panel,
+    /// In a corner, without taking any input.
+    Readout(Corner),
+}
+
+type Attach = dyn Fn(&gtk4::ApplicationWindow, Place) -> Result<(), String>;
+
+/// What this process has on screen. The panel comes and goes with the key, and
+/// the readout stays while it is pinned.
+struct Overlay {
+    app: libadwaita::Application,
+    socket: PathBuf,
+    attach: Box<Attach>,
+    /// Weak, because a closed window is destroyed only once nobody holds it.
+    panel: glib::WeakRef<gtk4::ApplicationWindow>,
+    readout: RefCell<Option<Rc<Readout>>>,
+    failure: RefCell<Option<String>>,
+    shown: Cell<bool>,
+}
+
+/// Open the panel, or close the one that is open. With `--readout`, show only
+/// the readout if it is pinned, which is what the tray runs at login. With
+/// `--quit`, close everything. `attach` puts a window above all others, and
+/// moves one that is already there.
+pub fn run(attach: impl Fn(&gtk4::ApplicationWindow, Place) -> Result<(), String> + 'static) -> Result<(), String> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--readout") if !Settings::load(&settings_path()).pinned => return Ok(()),
+        None | Some("--quit" | "--readout") => {}
+        Some(_) => return Err("usage: victus-hub-overlay [--readout | --quit]".into()),
+    }
     if !have_display() { return Err("no display".into()); }
     let _fonts = prepare_fonts();
     let socket = std::env::var_os("VICTUS_HUB_SOCKET").map_or_else(|| PathBuf::from(DEFAULT_SOCKET), PathBuf::from);
-    let app = libadwaita::Application::new(Some(APP_ID), gio::ApplicationFlags::empty());
-    let failure = Rc::new(RefCell::new(None));
-    let shown = Rc::new(Cell::new(false));
-    let (failed, opened, for_window) = (Rc::clone(&failure), Rc::clone(&shown), socket.clone());
-    app.connect_activate(move |app| {
-        if let Some(window) = app.windows().first() {
-            window.close();
-            return;
-        }
+    let app = libadwaita::Application::new(Some(APP_ID), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
+    let overlay = Rc::new(Overlay {
+        app: app.clone(), socket: socket.clone(), attach: Box::new(attach), panel: glib::WeakRef::new(), readout: RefCell::default(),
+        failure: RefCell::default(), shown: Cell::new(false),
+    });
+    app.connect_startup(|_| {
         libadwaita::StyleManager::default().set_color_scheme(libadwaita::ColorScheme::ForceDark);
         configure_font_rendering();
-        let window = gtk4::ApplicationWindow::new(app);
-        if let Err(error) = attach(&window) {
-            *failed.borrow_mut() = Some(error);
-            window.destroy();
-            return;
-        }
-        install_css(&window, &gtk4::CssProvider::new());
-        let panel = fill(&window, for_window.clone());
-        opened.set(true);
-        window.present();
-        glib::spawn_future_local(follow_sensors(Rc::downgrade(&panel)));
-        glib::spawn_future_local(follow_state(Rc::downgrade(&panel)));
-        // The window owns the panel's widgets, and this keeps the rest.
-        window.connect_destroy(move |_| { let _ = &panel; });
+    });
+    let handler = Rc::clone(&overlay);
+    app.connect_command_line(move |app, command| {
+        let result = match command.arguments().get(1).and_then(|argument| argument.to_str()) {
+            Some("--quit") => { app.quit(); Ok(()) }
+            Some("--readout") => handler.show_readout(Settings::load(&settings_path())),
+            _ => handler.toggle(),
+        };
+        if let Err(error) = result { *handler.failure.borrow_mut() = Some(error); }
+        glib::ExitCode::SUCCESS
     });
     let code = app.run();
     // Without a reader the daemon lets the GPU sleep again.
-    if shown.get() { let _ = transact(&socket, "sensors", Duration::from_secs(1)); }
-    if let Some(error) = failure.take() { return Err(error); }
+    if overlay.shown.get() { let _ = transact(&socket, "sensors", Duration::from_secs(1)); }
+    if let Some(error) = overlay.failure.take() { return Err(error); }
     if code == glib::ExitCode::SUCCESS { Ok(()) } else { Err(format!("GTK exited with status {}", code.get())) }
+}
+
+impl Overlay {
+    fn window(&self, place: Place) -> Result<gtk4::ApplicationWindow, String> {
+        let window = gtk4::ApplicationWindow::new(&self.app);
+        if let Err(error) = (self.attach)(&window, place) {
+            window.destroy();
+            return Err(error);
+        }
+        install_css(&window, &gtk4::CssProvider::new());
+        self.shown.set(true);
+        Ok(window)
+    }
+
+    fn toggle(self: &Rc<Self>) -> Result<(), String> {
+        if let Some(window) = self.panel.upgrade() {
+            window.close();
+            return Ok(());
+        }
+        let settings = Settings::load(&settings_path());
+        // Under the panel, and there again if its process was stopped.
+        self.show_readout(settings)?;
+        let window = self.window(Place::Panel)?;
+        let panel = fill(&window, self.socket.clone());
+        let weak = Rc::downgrade(self);
+        panel.connect_readout(settings, move |settings| {
+            let Some(overlay) = weak.upgrade() else { return Ok(()) };
+            overlay.show_readout(settings)?;
+            settings.save(&settings_path())
+        });
+        window.present();
+        glib::spawn_future_local(follow_sensors(Rc::downgrade(&panel)));
+        glib::spawn_future_local(follow_state(Rc::downgrade(&panel)));
+        let weak = Rc::downgrade(self);
+        // The window owns the panel's widgets, and this keeps the rest.
+        window.connect_destroy(move |_| {
+            let _ = &panel;
+            let Some(overlay) = weak.upgrade() else { return };
+            if let Some(readout) = overlay.readout.borrow().as_ref() { readout.window.set_visible(true); }
+        });
+        self.panel.set(Some(&window));
+        Ok(())
+    }
+
+    fn show_readout(&self, settings: Settings) -> Result<(), String> {
+        if !settings.pinned {
+            let open = self.readout.take();
+            if let Some(readout) = open { readout.window.close(); }
+            return Ok(());
+        }
+        let place = Place::Readout(settings.corner);
+        // The newest window is on top, so it would cover the open panel there.
+        let visible = settings.corner != Corner::TopRight || self.panel.upgrade().is_none();
+        let open = self.readout.borrow().clone();
+        if let Some(readout) = open {
+            readout.set_background(settings.background);
+            (self.attach)(&readout.window, place)?;
+            readout.window.set_visible(visible);
+            return Ok(());
+        }
+        let readout = Readout::new(self.window(place)?);
+        readout.set_background(settings.background);
+        readout.window.set_visible(visible);
+        readout.follow(self.socket.clone());
+        *self.readout.borrow_mut() = Some(readout);
+        Ok(())
+    }
 }
 
 pub(super) struct Vital {
@@ -80,6 +172,10 @@ pub(super) struct Panel {
     pub(super) profiles: Vec<Button>,
     pub(super) fans: Vec<(FanMode, Button)>,
     pub(super) status: Label,
+    /// "Off", then the corners.
+    pub(super) corners: Vec<Button>,
+    pub(super) backgrounds: Vec<Button>,
+    pub(super) background_row: gtk4::Box,
     socket: PathBuf,
     profile: Cell<Option<i32>>,
     fan: RefCell<FanConfig>,
@@ -94,6 +190,7 @@ pub(super) fn fill(window: &gtk4::ApplicationWindow, socket: PathBuf) -> Rc<Pane
     window.add_css_class("overlay");
     let panel = build(socket);
     let space = gtk4::Box::new(Orientation::Vertical, 0);
+    space.add_css_class("overlay-space");
     space.append(&panel.root);
     window.set_child(Some(&space));
 
@@ -175,6 +272,26 @@ fn build(socket: PathBuf) -> Rc<Panel> {
     row.set_margin_top(8);
     root.append(&row);
 
+    let title = section("Pinned readout");
+    title.set_margin_top(16);
+    root.append(&title);
+    let mut choices = vec!["Off"];
+    choices.extend(Corner::ALL.map(Corner::arrow));
+    let (row, corners) = widgets::segment(&choices);
+    for (corner, button) in Corner::ALL.into_iter().zip(&corners[1..]) {
+        button.update_property(&[gtk4::accessible::Property::Label(corner.name())]);
+    }
+    row.set_margin_top(8);
+    root.append(&row);
+    let background_row = gtk4::Box::new(Orientation::Vertical, 8);
+    background_row.set_margin_top(16);
+    background_row.append(&section("Readout background"));
+    let shades = BACKGROUNDS.map(|value| format!("{value}%"));
+    let (row, backgrounds) = widgets::segment(&shades.each_ref().map(String::as_str));
+    background_row.append(&row);
+    background_row.set_visible(false);
+    root.append(&background_row);
+
     let status = Label::new(None);
     status.add_css_class("warn");
     status.set_wrap(true);
@@ -185,7 +302,7 @@ fn build(socket: PathBuf) -> Rc<Panel> {
     root.append(&status);
 
     let panel = Rc::new(Panel {
-        root, cpu, gpu, ram, ram_bar, profiles, fans: modes.into_iter().zip(buttons).collect(), status, socket,
+        root, cpu, gpu, ram, ram_bar, profiles, fans: modes.into_iter().zip(buttons).collect(), status, corners, backgrounds, background_row, socket,
         profile: Cell::new(None), fan: RefCell::new(FanConfig::default()),
     });
     for (index, button) in (0..).zip(&panel.profiles) {
@@ -292,6 +409,36 @@ impl Panel {
         }
     }
 
+    /// `changed` shows and saves what was chosen.
+    pub(super) fn connect_readout(self: &Rc<Self>, settings: Settings, changed: impl Fn(Settings) -> Result<(), String> + 'static) {
+        let settings = Rc::new(Cell::new(settings));
+        let changed = Rc::new(changed);
+        self.mark_readout(settings.get());
+        let connect = |button: &Button, choose: Box<dyn Fn(Settings) -> Settings>| {
+            let (weak, settings, changed) = (Rc::downgrade(self), Rc::clone(&settings), Rc::clone(&changed));
+            button.connect_clicked(move |_| {
+                let Some(panel) = weak.upgrade() else { return };
+                settings.set(choose(settings.get()));
+                panel.mark_readout(settings.get());
+                panel.show_status(&changed(settings.get()).err().unwrap_or_default());
+            });
+        };
+        connect(&self.corners[0], Box::new(|settings| Settings { pinned: false, ..settings }));
+        for (corner, button) in Corner::ALL.into_iter().zip(&self.corners[1..]) {
+            connect(button, Box::new(move |settings| Settings { pinned: true, corner, ..settings }));
+        }
+        for (background, button) in BACKGROUNDS.into_iter().zip(&self.backgrounds) {
+            connect(button, Box::new(move |settings| Settings { background, ..settings }));
+        }
+    }
+
+    fn mark_readout(&self, settings: Settings) {
+        let corner = Corner::ALL.iter().position(|corner| *corner == settings.corner).map(|index| index + 1);
+        widgets::mark(&self.corners, if settings.pinned { corner } else { Some(0) });
+        widgets::mark(&self.backgrounds, BACKGROUNDS.iter().position(|value| *value == settings.background));
+        self.background_row.set_visible(settings.pinned);
+    }
+
     fn show_status(&self, text: &str) {
         self.status.set_text(text);
         self.status.set_visible(!text.is_empty());
@@ -335,12 +482,16 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + 
     gio::spawn_blocking(work).await.unwrap_or_else(|_| Err("the request failed".into()))
 }
 
+pub(super) async fn read_sensors(socket: PathBuf) -> Result<SensorSnapshot, String> {
+    let request = format!("sensors\t{}", HOME_PAGE_KEYS.join(","));
+    blocking(move || {
+        transact(&socket, &request, Duration::from_secs(2)).and_then(|line| parse_sensors_response(&line)).map_err(|error| error.to_string())
+    }).await
+}
+
 async fn follow_sensors(panel: Weak<Panel>) {
     while let Some(socket) = panel.upgrade().map(|panel| panel.socket.clone()) {
-        let request = format!("sensors\t{}", HOME_PAGE_KEYS.join(","));
-        let answer = blocking(move || {
-            transact(&socket, &request, Duration::from_secs(2)).and_then(|line| parse_sensors_response(&line)).map_err(|error| error.to_string())
-        }).await;
+        let answer = read_sensors(socket).await;
         let Some(open) = panel.upgrade() else { return };
         // A lost daemon is reported by `follow_state`.
         if let Ok(sensors) = answer { open.show_sensors(&sensors); }

@@ -266,15 +266,23 @@ journalctl -u victus-hubd -f -o cat
 Turn on **Overlay** in Settings, then press Shift + F2. Press it again, press
 Escape, or click beside the panel to close it. It is off by default.
 
+**Pinned readout** in the panel keeps small numbers in the corner you choose,
+with as much background as you like. It stays after the panel is closed and after
+the next login. Clicks and keys go to the app behind it, so press Shift + F2 to
+change or unpin it. While pinned it reads the sensors every two seconds.
+
 - **GNOME** (46 to 51): the overlay is a Shell extension. Settings asks before
   installing it for your user. Log out and back in once afterwards, because
-  GNOME finds new extensions at login.
+  GNOME finds new extensions at login. Victus Hub updates the extension when it
+  starts, and GNOME uses the new version from the next login.
 - **KDE Plasma on Wayland**: needs `gtk4-layer-shell`. Its development package
   (`gtk4-layer-shell-devel` on Fedora, `gtk4-layer-shell` on Arch) must be there
   when the installer runs; otherwise the installer skips the overlay. The key can
   be changed in KDE's shortcut settings.
 - **Other Wayland desktops with wlr-layer-shell**, such as Sway and Hyprland:
-  same package. Bind `victus-hub-overlay` to a key in the desktop's own settings.
+  same package. Bind `victus-hub-overlay` to a key in the desktop's own settings,
+  and start `victus-hub-overlay --readout` at login to bring back a pinned
+  readout.
 - **X11** is supported only on GNOME.
 
 To build it from a checkout, use

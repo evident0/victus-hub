@@ -13,6 +13,8 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Daemon from './daemon.js';
+import {Readout} from './readout.js';
+import * as Settings from './settings.js';
 
 const SHORTCUT = '<Shift>F2';
 const PROFILES = [['eco', 'Eco'], ['balanced', 'Balanced'], ['performance', 'Performance']];
@@ -37,8 +39,14 @@ function segment(choices, chosen) {
         x_expand: true,
     });
     const buttons = new Map();
-    for (const [key, text] of choices) {
-        const button = new St.Button({label: text, style_class: 'victus-hub-choice', can_focus: true, x_expand: true});
+    for (const [key, text, name] of choices) {
+        const button = new St.Button({
+            label: text,
+            accessible_name: name ?? text,
+            style_class: 'victus-hub-choice',
+            can_focus: true,
+            x_expand: true,
+        });
         button.connect('clicked', () => chosen(key));
         row.add_child(button);
         buttons.set(key, button);
@@ -89,7 +97,9 @@ class Vital {
 
 /** One opening of the overlay. It is built anew each time. */
 class Overlay {
-    constructor(closed) {
+    constructor(readout, readoutChanged, closed) {
+        this._readout = readout;
+        this._readoutChanged = readoutChanged;
         this._closed = closed;
         this._cancellable = new Gio.Cancellable();
         this._fan = null;
@@ -97,8 +107,10 @@ class Overlay {
         this._retryId = 0;
 
         const monitor = Main.layoutManager.focusMonitor ?? Main.layoutManager.primaryMonitor;
-        // Covers the monitor, so that a click beside the panel closes it.
+        // Dims the monitor, and a click on it closes the panel.
         this._space = new St.Widget({
+            style_class: 'victus-hub-space',
+            opacity: 0,
             reactive: true,
             can_focus: true,
             layout_manager: new Clutter.BinLayout(),
@@ -122,6 +134,7 @@ class Overlay {
         });
 
         Main.layoutManager.addTopChrome(this._space);
+        this._space.ease({opacity: 255, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         global.focus_manager.add_group(this._space);
         // Also frees a mouse pointer held by a game.
         this._grab = Main.pushModal(this._space, {actionMode: Shell.ActionMode.POPUP});
@@ -147,8 +160,12 @@ class Overlay {
         Main.layoutManager.removeChrome(this._space);
         this._space.destroy();
         this._space = null;
-        Daemon.releaseSensors().catch(() => {});
         this._closed();
+    }
+
+    /** Stay above a readout that was just added. */
+    raise() {
+        this._space.get_parent().set_child_above_sibling(this._space, null);
     }
 
     _buildPanel() {
@@ -198,6 +215,8 @@ class Overlay {
         this._fans = fanButtons;
         this._panel.add_child(fans);
 
+        this._buildReadout();
+
         this._status = label('', 'victus-hub-status', {visible: false});
         this._status.clutter_text.line_wrap = true;
         this._panel.add_child(this._status);
@@ -209,6 +228,40 @@ class Overlay {
             app.activate();
         });
         this._panel.add_child(open);
+    }
+
+    _buildReadout() {
+        this._panel.add_child(label('Pinned readout', 'victus-hub-sub victus-hub-section'));
+        const [corners, cornerButtons] = segment([['off', 'Off'], ...Settings.CORNERS], key =>
+            this._setReadout(key === 'off' ? {pinned: false} : {pinned: true, corner: key}));
+        this._corners = cornerButtons;
+        this._panel.add_child(corners);
+
+        this._backgroundRow = column();
+        this._backgroundRow.add_child(label('Readout background', 'victus-hub-sub victus-hub-section'));
+        const [backgrounds, backgroundButtons] = segment(Settings.BACKGROUNDS.map(value => [value, `${value}%`]), background =>
+            this._setReadout({background}));
+        this._backgrounds = backgroundButtons;
+        this._backgroundRow.add_child(backgrounds);
+        this._panel.add_child(this._backgroundRow);
+        this._markReadout();
+    }
+
+    _setReadout(change) {
+        this._readout = {...this._readout, ...change};
+        this._markReadout();
+        try {
+            this._readoutChanged(this._readout);
+        } catch (error) {
+            this._showStatus(error.message);
+        }
+    }
+
+    _markReadout() {
+        const {pinned, corner, background} = this._readout;
+        mark(this._corners, pinned ? corner : 'off');
+        mark(this._backgrounds, background);
+        this._backgroundRow.visible = pinned;
     }
 
     _showStatus(text) {
@@ -300,6 +353,7 @@ class Overlay {
 export default class VictusHubExtension extends Extension {
     enable() {
         this._overlay = null;
+        this._readout = null;
         this._action = global.display.grab_accelerator(SHORTCUT, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
         if (this._action === Meta.KeyBindingAction.NONE) {
             console.error('Victus Hub: Shift+F2 is already in use');
@@ -311,11 +365,13 @@ export default class VictusHubExtension extends Extension {
             if (action === this._action)
                 this._toggle();
         });
+        this._showReadout(Settings.load());
     }
 
     disable() {
         this._overlay?.close();
         this._overlay = null;
+        this._showReadout({pinned: false});
         if (this._activatedId) {
             global.display.disconnect(this._activatedId);
             this._activatedId = 0;
@@ -335,8 +391,27 @@ export default class VictusHubExtension extends Extension {
         // The key also arrives while another menu or dialog is open.
         if (Main.actionMode === Shell.ActionMode.POPUP)
             return;
-        this._overlay = new Overlay(() => {
+        this._overlay = new Overlay(Settings.load(), readout => {
+            this._showReadout(readout);
+            Settings.save(readout);
+        }, () => {
             this._overlay = null;
+            if (!this._readout)
+                Daemon.releaseSensors().catch(() => {});
         });
+    }
+
+    _showReadout(settings) {
+        if (settings.pinned && this._readout) {
+            this._readout.apply(settings);
+        } else if (settings.pinned) {
+            this._readout = new Readout(settings);
+            this._overlay?.raise();
+        } else if (this._readout) {
+            this._readout.destroy();
+            this._readout = null;
+            if (!this._overlay)
+                Daemon.releaseSensors().catch(() => {});
+        }
     }
 }

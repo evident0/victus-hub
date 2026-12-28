@@ -59,8 +59,13 @@ pub(super) fn wire(session: &Rc<Session>) {
             let directory = gnome::directory();
             if gnome::is_installed(&directory) {
                 // The user agreed to it before. An update brings a new version.
-                if let Err(error) = gnome::install(&directory) { show_note(session, &error); }
                 switch.set_active(gnome::is_enabled());
+                match gnome::install(&directory) {
+                    // GNOME keeps the code it has loaded.
+                    Ok(true) if switch.is_active() => show_note(session, "Updated. Log out and back in to use the new version."),
+                    Ok(_) => {}
+                    Err(error) => show_note(session, &error),
+                }
             }
         }
         Desktop::Kde => switch.set_active(saved(session)),
@@ -122,7 +127,7 @@ pub(super) fn ask_to_install(session: &Session) {
             let Some(session) = weak.upgrade() else { return };
             if !install { return refuse(&session, ""); }
             match gnome::install(&gnome::directory()) {
-                Ok(()) => enable_extension(&session),
+                Ok(_) => enable_extension(&session),
                 Err(error) => refuse(&session, &error),
             }
         }
