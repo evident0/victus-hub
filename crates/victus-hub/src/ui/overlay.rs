@@ -147,7 +147,7 @@ impl Overlay {
             overlay.show_readout(settings)?;
             settings.save(&settings_path())
         });
-        if self.graphs.settings().is_shown_at_login() { self.graphs.show(); }
+        if self.graphs.settings().shown { self.graphs.show(); }
         let above = self.above.take();
         if let Some(above) = &above { above.set_child(None::<&gtk4::Widget>); }
         panel.connect_graphs(&self.graphs);

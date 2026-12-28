@@ -278,9 +278,10 @@ other than GNOME and KDE.
 
 **Graph sensors** lists the sensors. The ones you check are drawn in one window
 that grows with each graph. Drag its title to move it and its corner to resize
-it. It closes with the panel unless you press **Pin**: then it stays like the
-readout, and keeps the last 500 readings, one per second. Only the checked
-sensors are read for it, but a pinned GPU graph can keep the GPU awake.
+it. It closes and opens with the panel until you close it with its ✕, and starts
+empty each time. Press **Pin** to keep it on the screen like the readout, with
+the last 500 readings, one per second. Only the checked sensors are read for it,
+but a pinned GPU graph can keep the GPU awake.
 
 - **GNOME** (46 to 51): the overlay is a Shell extension. Settings asks before
   installing it for your user. Log out and back in once afterwards, because

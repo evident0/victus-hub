@@ -27,6 +27,8 @@ const LEAST_HEIGHT: i32 = 40;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GraphSettings {
     pub(crate) sensors: Vec<&'static str>,
+    /// Opens with the panel, until it is closed.
+    pub(crate) shown: bool,
     pub(crate) pinned: bool,
     pub(crate) x: i32,
     pub(crate) y: i32,
@@ -42,9 +44,11 @@ impl GraphSettings {
         let _ = file.load_from_file(path, glib::KeyFileFlags::NONE);
         let number = |key, least, default| file.integer(GROUP, key).ok().filter(|value| *value >= least).unwrap_or(default);
         let chosen = file.string(GROUP, "sensors").unwrap_or_default();
+        let pinned = file.boolean(GROUP, "pinned").unwrap_or(false);
         Self {
             sensors: graphable_sensors().map(|meta| meta.key).filter(|key| chosen.split(',').any(|name| name == *key)).collect(),
-            pinned: file.boolean(GROUP, "pinned").unwrap_or(false),
+            shown: file.boolean(GROUP, "shown").unwrap_or(pinned),
+            pinned,
             x: number("x", 0, 24),
             y: number("y", 0, 160),
             width: number("width", LEAST_WIDTH, 460),
@@ -55,6 +59,7 @@ impl GraphSettings {
     pub(crate) fn save(&self, path: &Path) -> Result<(), String> {
         write_settings(path, |file| {
             file.set_string(GROUP, "sensors", &self.sensors.join(","));
+            file.set_boolean(GROUP, "shown", self.shown);
             file.set_boolean(GROUP, "pinned", self.pinned);
             for (key, value) in [("x", self.x), ("y", self.y), ("width", self.width), ("height", self.height)] {
                 file.set_integer(GROUP, key, value);
@@ -224,7 +229,7 @@ impl Graphs {
         let weak = Rc::downgrade(&graphs);
         graphs.close.connect_clicked(move |_| {
             let Some(graphs) = weak.upgrade() else { return };
-            graphs.settings.borrow_mut().pinned = false;
+            graphs.forget();
             graphs.hide();
             graphs.save();
         });
@@ -309,6 +314,15 @@ impl Graphs {
         self.sync();
         let layer = self.layer.borrow().clone();
         if let Some(layer) = layer { self.attach(&layer); }
+        let before = std::mem::replace(&mut self.settings.borrow_mut().shown, true);
+        if !before { self.save(); }
+    }
+
+    /// Do not open the window with the panel any more.
+    fn forget(&self) {
+        let mut settings = self.settings.borrow_mut();
+        settings.shown = false;
+        settings.pinned = false;
     }
 
     fn hide(&self) {
@@ -326,7 +340,7 @@ impl Graphs {
         let none = sensors.is_empty();
         self.settings.borrow_mut().sensors = sensors;
         if none {
-            self.settings.borrow_mut().pinned = false;
+            self.forget();
             self.hide();
         } else if self.open.get() {
             self.sync();

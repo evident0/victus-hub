@@ -62,14 +62,19 @@ export function save({pinned, corner, background}) {
     write(file);
 }
 
-/** `height` is that of one graph, so the window grows with each one. */
+/**
+ * `shown` is whether the window opens with the overlay, which it does until it
+ * is closed. `height` is that of one graph, so the window grows with each one.
+ */
 export function loadGraphs() {
     const file = open();
     const number = (key, least, fallback) => read(() => file.get_integer(GRAPHS, key), value => value >= least, fallback);
     const chosen = read(() => file.get_string(GRAPHS, 'sensors').split(','), () => true, []);
+    const pinned = read(() => file.get_boolean(GRAPHS, 'pinned'), () => true, false);
     return {
         sensors: SENSORS.map(({key}) => key).filter(key => chosen.includes(key)),
-        pinned: read(() => file.get_boolean(GRAPHS, 'pinned'), () => true, false),
+        shown: read(() => file.get_boolean(GRAPHS, 'shown'), () => true, pinned),
+        pinned,
         x: number('x', 0, 24),
         y: number('y', 0, 160),
         width: number('width', 260, 460),
@@ -77,9 +82,10 @@ export function loadGraphs() {
     };
 }
 
-export function saveGraphs({sensors, pinned, x, y, width, height}) {
+export function saveGraphs({sensors, shown, pinned, x, y, width, height}) {
     const file = open();
     file.set_string(GRAPHS, 'sensors', sensors.join(','));
+    file.set_boolean(GRAPHS, 'shown', shown);
     file.set_boolean(GRAPHS, 'pinned', pinned);
     for (const [key, value] of Object.entries({x, y, width, height}))
         file.set_integer(GRAPHS, key, Math.round(value));

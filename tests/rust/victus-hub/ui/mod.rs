@@ -748,14 +748,15 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     checks[1].set_active(false);
     graphs.pin.emit_clicked();
     let saved = graphs::GraphSettings::load(&conf);
-    assert!(saved.pinned && saved.sensors == ["cpu-temp", "gpu-temp"]);
+    assert!(saved.shown && saved.pinned && saved.sensors == ["cpu-temp", "gpu-temp"]);
     assert!(graphs.leave() && graphs.open.get() && graphs.root.parent().is_none(), "pinned graphs did not stay");
     panel.connect_graphs(&graphs);
     graphs.close.emit_clicked();
     assert!(!graphs.open.get() && sampler.keys().is_empty(), "closed graphs still read the sensors");
-    assert_eq!(graphs::GraphSettings::load(&conf), graphs::GraphSettings { pinned: false, ..saved });
+    assert_eq!(graphs::GraphSettings::load(&conf), graphs::GraphSettings { shown: false, pinned: false, ..saved });
     graphs.show();
     assert!(!graphs.leave() && !graphs.open.get(), "graphs stayed without a pin");
+    assert!(graphs::GraphSettings::load(&conf).shown, "closing the panel closed the graphs for good");
     window.destroy();
     let _ = std::fs::remove_dir_all(scratch);
 }

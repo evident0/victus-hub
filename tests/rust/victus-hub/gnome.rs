@@ -89,8 +89,8 @@ fn the_extension_agrees_with_this_program() {
         same(['cpu-temp', 'cpu-power', 'gpu-temp', 'gpu-power', 'pwm-value', 'ram-usage', 'cpu-fan'].map(key => find(key).value(reading)),
             [71.6, 38.4, null, null, 120, 9.12, null]);
         same([find('cpu-temp').text(reading), find('cpu-fan').text(reading)], ['71.6 °C', '—']);
-        same(Settings.loadGraphs(), {{sensors: ['cpu-temp', 'gpu-fan'], pinned: true, x: 1, y: 2, width: 300, height: 50}});
-        Settings.saveGraphs({{sensors: ['ram-usage'], pinned: false, x: 3.4, y: 4, width: 500, height: 90}});
+        same(Settings.loadGraphs(), {{sensors: ['cpu-temp', 'gpu-fan'], shown: true, pinned: true, x: 1, y: 2, width: 300, height: 50}});
+        Settings.saveGraphs({{sensors: ['ram-usage'], shown: true, pinned: false, x: 3.4, y: 4, width: 500, height: 90}});
         print('passed');
     ", cases = Value::Array(cases), sensors = sensor_list());
     fs::write(root.join("test.js"), script).unwrap();
@@ -98,12 +98,12 @@ fn the_extension_agrees_with_this_program() {
     let conf = root.join("victus-hub/overlay.conf");
     let ours = Settings { pinned: true, corner: Corner::BottomLeft, background: 50 };
     ours.save(&conf).unwrap();
-    GraphSettings { sensors: vec!["cpu-temp", "gpu-fan"], pinned: true, x: 1, y: 2, width: 300, height: 50 }.save(&conf).unwrap();
+    GraphSettings { sensors: vec!["cpu-temp", "gpu-fan"], shown: true, pinned: true, x: 1, y: 2, width: 300, height: 50 }.save(&conf).unwrap();
     match std::process::Command::new("gjs").arg("-m").arg(root.join("test.js")).env("XDG_CONFIG_HOME", &root).output() {
         Ok(output) => {
             assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "passed", "{}", String::from_utf8_lossy(&output.stderr));
             assert_eq!(Settings::load(&conf), Settings { pinned: false, corner: Corner::TopRight, background: 0 });
-            assert_eq!(GraphSettings::load(&conf), GraphSettings { sensors: vec!["ram-usage"], pinned: false, x: 3, y: 4, width: 500, height: 90 });
+            assert_eq!(GraphSettings::load(&conf), GraphSettings { sensors: vec!["ram-usage"], shown: true, pinned: false, x: 3, y: 4, width: 500, height: 90 });
         }
         Err(error) => eprintln!("skipped: gjs: {error}"),
     }

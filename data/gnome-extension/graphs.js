@@ -215,15 +215,21 @@ export class Graphs {
         this._layer = layer;
         this._monitor = monitor;
         this._changed = changed;
-        if (!this._window)
+        if (!this._window) {
+            if (this._settings.shown)
+                this.open();
             return;
+        }
         this._hideAbove();
         layer.add_child(this._window);
         this._setInteractive(true);
         this._fit();
     }
 
-    /** The overlay is closing, and takes the window with it unless it is pinned. */
+    /**
+     * The overlay is closing, and takes the window with it unless it is pinned.
+     * Both come back together.
+     */
     leave() {
         const window = this._window;
         if (window)
@@ -247,12 +253,17 @@ export class Graphs {
         this._layer.add_child(this._window);
         this._setInteractive(true);
         this._fit();
+        if (!this._settings.shown) {
+            this._settings.shown = true;
+            this._save();
+        }
     }
 
     choose(key, on) {
         const sensors = SENSORS.map(sensor => sensor.key).filter(name => name === key ? on : this.chosen.includes(name));
         this._settings.sensors = sensors;
         if (sensors.length === 0) {
+            this._settings.shown = false;
             this._settings.pinned = false;
             this._close();
         } else if (this._window) {
@@ -286,6 +297,7 @@ export class Graphs {
         this._title.add_child(this._pin);
         const close = new St.Button({label: '✕', accessible_name: 'Close graphs', style_class: 'victus-hub-small', can_focus: true});
         close.connect('clicked', () => {
+            this._settings.shown = false;
             this._settings.pinned = false;
             this._close();
             this._save();
