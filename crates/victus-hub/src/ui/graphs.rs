@@ -446,21 +446,22 @@ impl Graphs {
     }
 }
 
-fn small_button(text: &str) -> Button {
+pub(super) fn small_button(text: &str) -> Button {
     let button = Button::with_label(text);
     button.add_css_class("graphs-button");
     button
 }
 
 /// The list of sensors with a check box for each, and its close button.
-pub(super) fn picker(graphs: &Rc<Graphs>) -> (gtk4::Box, Button, Vec<CheckButton>) {
+/// A box beside the panel, and the button that closes it.
+pub(super) fn side_box(name: &str) -> (gtk4::Box, Button) {
     let root = gtk4::Box::new(Orientation::Vertical, 0);
     root.add_css_class("graphs-panel");
     root.set_halign(Align::End);
     root.set_valign(Align::Start);
     let head = gtk4::Box::new(Orientation::Horizontal, 12);
     head.set_margin_bottom(6);
-    let title = Label::new(Some("Graph sensors"));
+    let title = Label::new(Some(name));
     title.add_css_class("title");
     title.set_hexpand(true);
     title.set_xalign(0.0);
@@ -469,6 +470,11 @@ pub(super) fn picker(graphs: &Rc<Graphs>) -> (gtk4::Box, Button, Vec<CheckButton
     close.update_property(&[gtk4::accessible::Property::Label("Close list")]);
     head.append(&close);
     root.append(&head);
+    (root, close)
+}
+
+pub(super) fn picker(graphs: &Rc<Graphs>) -> (gtk4::Box, Button, Vec<CheckButton>) {
+    let (root, close) = side_box("Graph sensors");
     let chosen = graphs.settings().sensors;
     let checks = graphable_sensors().map(|meta| {
         let check = CheckButton::with_label(meta.name);

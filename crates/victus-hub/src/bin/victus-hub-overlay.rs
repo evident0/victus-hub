@@ -47,13 +47,14 @@ fn attach(window: &gtk4::ApplicationWindow, place: &Place) -> Result<(), String>
             window.set_margin(Edge::Top, *y);
             [(Edge::Left, true), (Edge::Right, false), (Edge::Top, true), (Edge::Bottom, false)]
         }
-        Place::Readout(corner) => {
+        // Without an edge to the left or right, it is in the middle.
+        Place::Readout(spot) => {
             window.set_keyboard_mode(KeyboardMode::None);
             [
-                (Edge::Left, !corner.is_right()),
-                (Edge::Right, corner.is_right()),
-                (Edge::Top, !corner.is_bottom()),
-                (Edge::Bottom, corner.is_bottom()),
+                (Edge::Left, spot.is_left()),
+                (Edge::Right, spot.is_right()),
+                (Edge::Top, !spot.is_bottom()),
+                (Edge::Bottom, spot.is_bottom()),
             ]
         }
     };

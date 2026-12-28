@@ -16,7 +16,7 @@ use victus_hw::{
     amd_or_nouveau_temp_c, apply_limits, apply_ryzenadj, apply_undervolt, cpu_temp_c, detect_capabilities, dgpu_suspended,
     find_executable, find_hwmon, gpu_can_sleep, intel_power_limits, keyboard_led_names, keyboard_zone_count, manual_fan_supported,
     note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv, read_pwm_percent, read_smi_line, read_text, smi_due,
-    write_gpu_mux, write_led_color, write_pwm, write_pwm_enable, write_sysfs, GpuClients, Nvml, NvidiaFields, PathBufRef, PerKeyKeyboard, RaplSampler,
+    write_gpu_mux, write_led_color, write_pwm, write_pwm_enable, write_sysfs, GpuClients, Nvml, NvidiaFields, NvidiaWanted, PathBufRef, PerKeyKeyboard, RaplSampler,
     SensorSampler, SmiBackoff,
 };
 
@@ -141,12 +141,12 @@ impl SysPlatform {
         if !self.nvidia_present {
             return amd_or_nouveau_temp_c(&self.hwmon_class);
         }
-        self.nvidia_fields(true, false, false, disable_nvidia).temp_c
+        self.nvidia_fields(NvidiaWanted { temperature: true, ..NvidiaWanted::default() }, disable_nvidia).temp_c
     }
 
     /// Hardware order matches the Python query: hwmon, then NVML, then nvidia-smi.
     /// `Nvml::open` and `nvidia-smi` run only from this live platform.
-    pub(crate) fn nvidia_fields(&mut self, temperature: bool, power: bool, utilization: bool, disable_nvidia: bool) -> NvidiaFields {
+    pub(crate) fn nvidia_fields(&mut self, wanted: NvidiaWanted, disable_nvidia: bool) -> NvidiaFields {
         if disable_nvidia || !self.nvidia_present {
             self.try_release_gpu();
             return NvidiaFields::default();
@@ -158,6 +158,7 @@ impl SysPlatform {
             self.try_release_gpu();
             return NvidiaFields { idle: true, ..NvidiaFields::default() };
         }
+        let NvidiaWanted { temperature, power, utilization, clock, memory } = wanted;
         let mut fields = NvidiaFields::default();
         if temperature {
             if let Some(temp) = nvidia_hwmon_temp_c(&self.hwmon_class) {
@@ -165,7 +166,7 @@ impl SysPlatform {
                 fields.temp_source = "hwmon:nvidia".into();
             }
         }
-        if temperature && fields.temp_c.is_some() && !power && !utilization {
+        if temperature && fields.temp_c.is_some() && !power && !utilization && !clock && !memory {
             return fields;
         }
         if self.allow_nvml {
@@ -185,6 +186,8 @@ impl SysPlatform {
                         fields.util_source = "nvml".into();
                     }
                 }
+                if clock { fields.clock_mhz = nvml.clock_mhz(); }
+                if memory { (fields.memory_used_gb, fields.memory_total_gb) = nvml.memory_gb().unzip(); }
                 if temperature && fields.temp_c.is_none() {
                     fields.temp_c = nvml.temperature_c();
                     if fields.temp_c.is_some() {
@@ -438,15 +441,16 @@ impl Platform for SysPlatform {
             .then(|| self.rapl.read(&self.powercap, elapsed_secs(self.started, Instant::now())));
         let suspended = dgpu_suspended(self.dgpu_status.as_deref());
         let wants = |key: &str| keys.iter().any(|item| item == key);
-        let gpu = if self.nvidia_present && (wants("gpu-temp") || wants("gpu-power") || wants("gpu-usage")) {
-            Some(self.nvidia_fields(wants("gpu-temp"), wants("gpu-power"), wants("gpu-usage"), disable_nvidia || suspended))
+        let wanted = NvidiaWanted::from_keys(keys);
+        let gpu = if self.nvidia_present && wanted.any() {
+            Some(self.nvidia_fields(wanted, disable_nvidia || suspended))
         } else if disable_nvidia {
             self.try_release_gpu();
             None
         } else {
             None
         };
-        self.sensors.read(
+        let mut snap = self.sensors.read(
             keys,
             &self.hwmon_class,
             &self.proc_stat,
@@ -457,7 +461,12 @@ impl Platform for SysPlatform {
             suspended,
             disable_nvidia,
             self.nvidia_present,
-        )
+        );
+        if wants("battery") {
+            snap.battery_pct = victus_hw::read_battery_percent(&self.power_supply).map(f64::from);
+            snap.plugged_in = ac_online(&self.power_supply);
+        }
+        snap
     }
     fn cpu_power(&mut self) -> CpuPowerSample {
         self.rapl.read(&self.powercap, elapsed_secs(self.started, Instant::now()))

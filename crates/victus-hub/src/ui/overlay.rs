@@ -20,11 +20,13 @@ use victus_core::{
 
 use super::frames::FrameCounter;
 use super::kwin::Script;
-use super::graphs::{picker, GraphSettings, Graphs};
+use super::graphs::{picker, small_button, GraphSettings, Graphs};
 use super::paint;
 use super::labels::{accent_rgb, fan_mode_from_key, mode_name};
 use super::readings::{temp_text, vital_detail};
-use super::readout::{settings_path, Corner, Readout, Settings, BACKGROUNDS};
+use super::readout::{settings_path, Settings, Spot};
+use super::readout_choices::Choices;
+use super::readout_view::Readout;
 use super::sampler::{Sampler, User};
 use super::shell::{configure_font_rendering, have_display, install_css, prepare_fonts};
 use super::widgets;
@@ -36,8 +38,8 @@ const APP_ID: &str = "io.github.evident0.VictusHub.Overlay";
 pub enum Place {
     /// Over the whole monitor, with the keyboard and the mouse.
     Panel,
-    /// In a corner, without taking any input.
-    Readout(Corner),
+    /// At an edge, without taking any input.
+    Readout(Spot),
     /// At a place on a monitor, without taking any input.
     Graphs { x: i32, y: i32, monitor: Option<gtk4::gdk::Monitor> },
 }
@@ -215,25 +217,29 @@ impl Overlay {
             if let Some(readout) = open { readout.window.close(); }
             return Ok(());
         }
-        let place = Place::Readout(settings.corner);
+        let place = Place::Readout(settings.spot);
         // The newest window is on top, so it would cover the open panel there.
-        let visible = settings.corner != Corner::TopRight || self.panel.upgrade().is_none();
+        let visible = settings.spot != Spot::TopRight || self.panel.upgrade().is_none();
         let open = self.readout.borrow().clone();
-        if let Some(readout) = open {
-            readout.set_background(settings.background);
+        let readout = if let Some(readout) = open {
+            readout.apply(settings);
             (self.attach)(&readout.window, &place)?;
-            readout.window.set_visible(visible);
-            return Ok(());
-        }
-        let readout = Readout::new(self.window(&place)?);
-        readout.set_background(settings.background);
+            readout
+        } else {
+            Readout::new(self.window(&place)?, settings)
+        };
         readout.window.set_visible(visible);
         let weak = Rc::downgrade(&readout);
-        self.sampler.set(User::Readout, HOME_PAGE_KEYS, 2, move |sensors| if let Some(readout) = weak.upgrade() { readout.show(sensors); });
-        if let Some(bus) = self.app.dbus_connection() {
+        let keys = settings.show.sensor_keys();
+        if keys.is_empty() { self.sampler.remove(User::Readout); } else {
+            self.sampler.set(User::Readout, &keys, 2, move |sensors| if let Some(readout) = weak.upgrade() { readout.show(sensors); });
+        }
+        if !settings.show.wants_frames() {
+            self.frames.take();
+        } else if let Some(bus) = self.app.dbus_connection().filter(|_| self.frames.borrow().is_none()) {
             let (counted, shown) = (Rc::downgrade(&readout), Rc::downgrade(&readout));
             let counter = FrameCounter::start(&bus, move |available| if let Some(readout) = counted.upgrade() { readout.count_frames(available); },
-                move |fps| if let Some(readout) = shown.upgrade() { readout.show_frames(fps); });
+                move |report| if let Some(readout) = shown.upgrade() { readout.add_frames(report); });
             match counter {
                 Ok(counter) => *self.frames.borrow_mut() = Some(counter),
                 Err(error) => eprintln!("victus-hub-overlay: frame counter: {error}"),
@@ -270,18 +276,33 @@ pub(super) struct Panel {
     pub(super) profiles: Vec<Button>,
     pub(super) fans: Vec<(FanMode, Button)>,
     pub(super) status: Label,
-    /// "Off", then the corners.
-    pub(super) corners: Vec<Button>,
-    pub(super) backgrounds: Vec<Button>,
-    pub(super) background_row: gtk4::Box,
+    /// "Off", then the places.
+    pub(super) spots: Vec<Button>,
+    /// Opens the choices for the readout.
+    pub(super) customize: Button,
+    readout: RefCell<Option<Rc<ReadoutControl>>>,
+    pub(super) choices: RefCell<Option<Choices>>,
     pub(super) graph: Button,
     actions: gtk4::Box,
     /// Covers the monitor. The graphs have a place of their own in it.
     layer: gtk4::Overlay,
-    pub(super) picker: RefCell<Option<gtk4::Box>>,
+    /// The box beside the panel.
+    pub(super) side: RefCell<Option<(Side, gtk4::Box)>>,
     socket: PathBuf,
     profile: Cell<Option<i32>>,
     fan: RefCell<FanConfig>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Side {
+    Sensors,
+    Readout,
+}
+
+struct ReadoutControl {
+    settings: Cell<Settings>,
+    /// Shows and saves what was chosen.
+    changed: Box<dyn Fn(Settings) -> Result<(), String>>,
 }
 
 /// Put the panel in a corner of the otherwise empty window. Escape and a click
@@ -376,25 +397,20 @@ fn build(socket: PathBuf) -> Rc<Panel> {
     row.set_margin_top(8);
     root.append(&row);
 
-    let title = section("Pinned readout");
-    title.set_margin_top(16);
-    root.append(&title);
+    let head = gtk4::Box::new(Orientation::Horizontal, 0);
+    head.set_margin_top(12);
+    head.append(&section("Pinned readout"));
+    let customize = small_button("Customize");
+    head.append(&customize);
+    root.append(&head);
     let mut choices = vec!["Off"];
-    choices.extend(Corner::ALL.map(Corner::arrow));
-    let (row, corners) = widgets::segment(&choices);
-    for (corner, button) in Corner::ALL.into_iter().zip(&corners[1..]) {
-        button.update_property(&[gtk4::accessible::Property::Label(corner.name())]);
+    choices.extend(Spot::ALL.map(Spot::arrow));
+    let (row, spots) = widgets::segment(&choices);
+    for (spot, button) in Spot::ALL.into_iter().zip(&spots[1..]) {
+        button.update_property(&[gtk4::accessible::Property::Label(spot.name())]);
     }
     row.set_margin_top(8);
     root.append(&row);
-    let background_row = gtk4::Box::new(Orientation::Vertical, 8);
-    background_row.set_margin_top(16);
-    background_row.append(&section("Readout background"));
-    let shades = BACKGROUNDS.map(|value| format!("{value}%"));
-    let (row, backgrounds) = widgets::segment(&shades.each_ref().map(String::as_str));
-    background_row.append(&row);
-    background_row.set_visible(false);
-    root.append(&background_row);
 
     let status = Label::new(None);
     status.add_css_class("warn");
@@ -414,8 +430,8 @@ fn build(socket: PathBuf) -> Rc<Panel> {
     root.append(&actions);
 
     let panel = Rc::new(Panel {
-        root, cpu, gpu, ram, ram_bar, profiles, fans: modes.into_iter().zip(buttons).collect(), status, corners, backgrounds, background_row, graph, actions, socket,
-        layer: gtk4::Overlay::new(), picker: RefCell::default(),
+        root, cpu, gpu, ram, ram_bar, profiles, fans: modes.into_iter().zip(buttons).collect(), status, spots, customize, graph, actions, socket,
+        layer: gtk4::Overlay::new(), side: RefCell::default(), readout: RefCell::default(), choices: RefCell::default(),
         profile: Cell::new(None), fan: RefCell::new(FanConfig::default()),
     });
     for (index, button) in (0..).zip(&panel.profiles) {
@@ -524,25 +540,41 @@ impl Panel {
 
     /// `changed` shows and saves what was chosen.
     pub(super) fn connect_readout(self: &Rc<Self>, settings: Settings, changed: impl Fn(Settings) -> Result<(), String> + 'static) {
-        let settings = Rc::new(Cell::new(settings));
-        let changed = Rc::new(changed);
-        self.mark_readout(settings.get());
-        let connect = |button: &Button, choose: Box<dyn Fn(Settings) -> Settings>| {
-            let (weak, settings, changed) = (Rc::downgrade(self), Rc::clone(&settings), Rc::clone(&changed));
-            button.connect_clicked(move |_| {
-                let Some(panel) = weak.upgrade() else { return };
-                settings.set(choose(settings.get()));
-                panel.mark_readout(settings.get());
-                panel.show_status(&changed(settings.get()).err().unwrap_or_default());
+        *self.readout.borrow_mut() = Some(Rc::new(ReadoutControl { settings: Cell::new(settings), changed: Box::new(changed) }));
+        self.mark_readout(settings);
+        let connect = |button: &Button, spot: Option<Spot>| {
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| if let Some(panel) = weak.upgrade() {
+                panel.change_readout(&|settings| {
+                    settings.pinned = spot.is_some();
+                    settings.spot = spot.unwrap_or(settings.spot);
+                });
             });
         };
-        connect(&self.corners[0], Box::new(|settings| Settings { pinned: false, ..settings }));
-        for (corner, button) in Corner::ALL.into_iter().zip(&self.corners[1..]) {
-            connect(button, Box::new(move |settings| Settings { pinned: true, corner, ..settings }));
-        }
-        for (background, button) in BACKGROUNDS.into_iter().zip(&self.backgrounds) {
-            connect(button, Box::new(move |settings| Settings { background, ..settings }));
-        }
+        connect(&self.spots[0], None);
+        for (spot, button) in Spot::ALL.into_iter().zip(&self.spots[1..]) { connect(button, Some(spot)); }
+        let weak = Rc::downgrade(self);
+        self.customize.connect_clicked(move |_| if let Some(panel) = weak.upgrade() { panel.toggle_choices(); });
+    }
+
+    fn change_readout(&self, change: &dyn Fn(&mut Settings)) {
+        let Some(readout) = self.readout.borrow().clone() else { return };
+        let mut settings = readout.settings.get();
+        change(&mut settings);
+        readout.settings.set(settings);
+        self.mark_readout(settings);
+        self.show_status(&(readout.changed)(settings).err().unwrap_or_default());
+    }
+
+    fn toggle_choices(self: &Rc<Self>) {
+        if self.close_side() == Some(Side::Readout) { return; }
+        let Some(settings) = self.readout.borrow().as_ref().map(|readout| readout.settings.get()) else { return };
+        let weak = Rc::downgrade(self);
+        let (choices, _) = Choices::new(settings, move |change| if let Some(panel) = weak.upgrade() { panel.change_readout(change); });
+        let weak = Rc::downgrade(self);
+        choices.close.connect_clicked(move |_| if let Some(panel) = weak.upgrade() { panel.close_side(); });
+        self.open_side(Side::Readout, choices.root.clone());
+        *self.choices.borrow_mut() = Some(choices);
     }
 
     pub(super) fn connect_graphs(self: &Rc<Self>, graphs: &Rc<Graphs>) {
@@ -554,28 +586,40 @@ impl Panel {
 
     /// Also opens the graphs chosen before.
     fn toggle_picker(self: &Rc<Self>, graphs: &Rc<Graphs>) {
-        if let Some(picker) = self.picker.take() {
-            self.layer.remove_overlay(&picker);
-            return;
-        }
+        if self.close_side() == Some(Side::Sensors) { return; }
         graphs.show();
         let (picker, close, _) = picker(graphs);
-        let (weak, graphs) = (Rc::downgrade(self), Rc::clone(graphs));
-        close.connect_clicked(move |_| if let Some(panel) = weak.upgrade() { panel.toggle_picker(&graphs); });
+        let weak = Rc::downgrade(self);
+        close.connect_clicked(move |_| if let Some(panel) = weak.upgrade() { panel.close_side(); });
+        self.open_side(Side::Sensors, picker);
+    }
+
+    /// Returns what was open.
+    fn close_side(&self) -> Option<Side> {
+        self.choices.take();
+        let (side, root) = self.side.take()?;
+        self.layer.remove_overlay(&root);
+        Some(side)
+    }
+
+    fn open_side(&self, side: Side, root: gtk4::Box) {
         // Beside the panel.
         if let Some(panel) = self.root.compute_bounds(&self.layer) {
-            picker.set_margin_end(self.layer.width() - paint::round_i32(f64::from(panel.x())) + 12);
-            picker.set_margin_top(paint::round_i32(f64::from(panel.y())));
+            root.set_margin_end(self.layer.width() - paint::round_i32(f64::from(panel.x())) + 12);
+            root.set_margin_top(paint::round_i32(f64::from(panel.y())));
         }
-        self.layer.add_overlay(&picker);
-        *self.picker.borrow_mut() = Some(picker);
+        self.layer.add_overlay(&root);
+        *self.side.borrow_mut() = Some((side, root));
     }
 
     fn mark_readout(&self, settings: Settings) {
-        let corner = Corner::ALL.iter().position(|corner| *corner == settings.corner).map(|index| index + 1);
-        widgets::mark(&self.corners, if settings.pinned { corner } else { Some(0) });
-        widgets::mark(&self.backgrounds, BACKGROUNDS.iter().position(|value| *value == settings.background));
-        self.background_row.set_visible(settings.pinned);
+        let spot = Spot::ALL.iter().position(|spot| *spot == settings.spot).map(|index| index + 1);
+        widgets::mark(&self.spots, if settings.pinned { spot } else { Some(0) });
+        if let Some(choices) = self.choices.borrow().as_ref() { choices.mark(settings); }
+        // Keeps its place, so that the panel does not move.
+        self.customize.set_opacity(if settings.pinned { 1.0 } else { 0.0 });
+        self.customize.set_sensitive(settings.pinned);
+        if !settings.pinned && self.choices.borrow().is_some() { self.close_side(); }
     }
 
     fn show_status(&self, text: &str) {

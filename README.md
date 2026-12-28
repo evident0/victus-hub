@@ -266,15 +266,24 @@ journalctl -u victus-hubd -f -o cat
 Turn on **Overlay** in Settings, then press Shift + F2. Press it again, press
 Escape, or click beside the panel to close it. It is off by default.
 
-**Pinned readout** in the panel keeps small numbers in the corner you choose,
-with as much background as you like. It stays after the panel is closed and after
-the next login. Clicks and keys go to the app behind it, so press Shift + F2 to
-change or unpin it. While pinned it reads the sensors every two seconds.
+**Pinned readout** in the panel keeps small numbers at the edge you choose. It
+stays after the panel is closed and after the next login. Clicks and keys go to
+the app behind it, so press Shift + F2 to change or unpin it. **Customize** has
+the rest:
 
-Its **FPS** line counts the frames that the focused app gives to the desktop. On
-GNOME an X11 game never counts higher than the monitor's refresh rate, because
-GNOME does not see the other frames. The line is left out on Wayland desktops
-other than GNOME and KDE.
+- **Layout** — a card with a big frame rate, or one slim line. Each has three
+  sizes and as much background as you like.
+- **Show** — FPS, 1% low, frame time with a graph of the last ten seconds, CPU,
+  GPU, clocks, fans, RAM, VRAM, battery, and the time. The CPU clock is that of
+  the fastest core. Only what is shown is read, every two seconds, so the GPU can
+  sleep while none of its numbers are shown.
+
+The frames are those that the focused app gives to the desktop. The **1% low** is
+the rate that 99 % of the frames of the last minute reach, and appears after 500
+frames. On GNOME an X11 game never counts higher than the monitor's refresh rate,
+because GNOME does not see the other frames. KDE tells the time in whole
+milliseconds, so the 1% low of a very fast game can read a little low there. The
+frame numbers are left out on Wayland desktops other than GNOME and KDE.
 
 **Graph sensors** lists the sensors. The ones you check are drawn in one window
 that grows with each graph. Drag its title to move it and its corner to resize
@@ -332,8 +341,8 @@ tray, the root daemon, and `victus-hubctl` for the command line. With the
   installer also copies `assets/icons/logoV.png`.
 - **`data/gnome-extension/`** — the overlay for GNOME Shell. It is compiled into
   the UI, which installs it.
-- **`data/kwin/`** — scripts for KDE's compositor: one counts frames for the
-  readout, and one keeps a fullscreen game above the panels while the overlay is
+- **`data/kwin/`** — scripts for KDE's compositor: one notes the frames for
+  the readout, and one keeps a fullscreen game above the panels while the overlay is
   open. They are compiled into `victus-hub-overlay`, which loads them.
 - **`crates/victus-hub-tray/`** — the lightweight per-user tray binary. It
   starts at login, owns the tray D-Bus name, and launches or reveals the GTK

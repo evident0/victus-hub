@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::readout::{Corner, Settings};
+use crate::ui::readout::{Settings, Spot};
 
 #[test]
 fn settings_survive_saving_beside_the_readouts() {
@@ -7,7 +7,7 @@ fn settings_survive_saving_beside_the_readouts() {
     let path = root.join("victus-hub/overlay.conf");
     let default = GraphSettings { sensors: vec![], shown: false, pinned: false, x: 24, y: 160, width: 460, height: 80 };
     assert_eq!(GraphSettings::load(&path), default);
-    let readout = Settings { pinned: true, corner: Corner::BottomRight, background: 25 };
+    let readout = Settings { pinned: true, spot: Spot::BottomRight, background: 25, ..Settings::default() };
     readout.save(&path).unwrap();
     let ours = GraphSettings { sensors: vec!["cpu-temp", "ram-usage"], shown: true, pinned: true, x: 5, y: 6, width: 700, height: 120 };
     ours.save(&path).unwrap();

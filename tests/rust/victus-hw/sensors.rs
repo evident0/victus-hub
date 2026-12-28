@@ -101,3 +101,35 @@ fn cpu_temp_skips_gpu_hwmon_and_nvidia_fallback_order() {
     assert_eq!(hwmon.gpu_temp_c, Some(66.0));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn the_readout_gets_clocks_and_video_memory() {
+    let root = offline_scratch("readout-sensors");
+    let cpus = root.join("cpu");
+    for (name, khz) in [("cpu0", 1_400_000), ("cpu1", 4_200_000)] {
+        fs::create_dir_all(cpus.join(name).join("cpufreq")).unwrap();
+        fs::write(cpus.join(name).join("cpufreq/scaling_cur_freq"), format!("{khz}\n")).unwrap();
+    }
+    let hwmon = root.join("hwmon");
+    // The processor's own GPU comes first, and has less memory.
+    for (name, total, used, hertz) in [("hwmon0", 536_870_912_u64, 1024_u64, 800_000_000_u64), ("hwmon1", 8_589_934_592, 2_147_483_648, 2_400_000_000)] {
+        fs::create_dir_all(hwmon.join(name).join("device")).unwrap();
+        fs::write(hwmon.join(name).join("name"), "amdgpu\n").unwrap();
+        fs::write(hwmon.join(name).join("freq1_input"), format!("{hertz}\n")).unwrap();
+        fs::write(hwmon.join(name).join("device/mem_info_vram_total"), format!("{total}\n")).unwrap();
+        fs::write(hwmon.join(name).join("device/mem_info_vram_used"), format!("{used}\n")).unwrap();
+    }
+    let keys = ["cpu-clock", "gpu-clock", "gpu-memory"].map(str::to_owned);
+    let none = root.join("none");
+    let mut sampler = SensorSampler::default();
+    let mut read = |gpu: Option<&NvidiaFields>, asleep, nvidia| sampler.read(&keys, &hwmon, &none, &none, &cpus, None, gpu, asleep, false, nvidia);
+    let amd = read(None, false, false);
+    assert_eq!((amd.cpu_clock_mhz, amd.gpu_clock_mhz), (Some(4200.0), Some(2400.0)));
+    assert_eq!((amd.gpu_memory_used_gb, amd.gpu_memory_total_gb), (Some(2.0), Some(8.0)));
+    let fields = NvidiaFields { clock_mhz: Some(2310.0), memory_used_gb: Some(1.5), memory_total_gb: Some(8.0), ..NvidiaFields::default() };
+    let nvidia = read(Some(&fields), false, true);
+    assert_eq!((nvidia.gpu_clock_mhz, nvidia.gpu_memory_used_gb), (Some(2310.0), Some(1.5)));
+    let asleep = read(Some(&fields), true, true);
+    assert_eq!((asleep.cpu_clock_mhz, asleep.gpu_clock_mhz, asleep.gpu_memory_used_gb), (Some(4200.0), None, None));
+    let _ = fs::remove_dir_all(root);
+}

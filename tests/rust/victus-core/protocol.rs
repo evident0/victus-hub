@@ -19,9 +19,12 @@ fn sensor_snapshot_round_trips_and_commands_match() {
     let mut snap = SensorSnapshot::default();
     snap.cpu_temp = SensorReading::with_source("48.0 C", "k10temp");
     snap.cpu_temp_c = Some(48.0);
+    snap.gpu_memory_used_gb = Some(1.5);
+    snap.plugged_in = Some(false);
     let parsed = parse_sensors_response(&format_sensors_response(&snap)).unwrap();
     assert_eq!(parsed.cpu_temp.value, "48.0 C");
     assert_eq!(parsed.cpu_temp_c, Some(48.0));
+    assert_eq!((parsed.gpu_memory_used_gb, parsed.plugged_in, parsed.battery_pct), (Some(1.5), Some(false), None));
     assert_eq!(match_request("sensors\tcpu-temp,gpu-temp").unwrap().0, "sensors");
     assert_eq!(match_request("fan-auto").unwrap().0, "fan-auto");
     assert!(match_request("nope").is_none());

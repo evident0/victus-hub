@@ -37,7 +37,7 @@ pub use fan::{
 };
 pub use keys::{
     keys_for_page, request_key_for_graph, requestable_keys, unknown_sensor_keys, FANS_PAGE_KEYS, GPU_QUERY_KEYS,
-    HOME_PAGE_KEYS, KEYBOARD_PAGE_KEYS, POWER_PAGE_KEYS,
+    HOME_PAGE_KEYS, KEYBOARD_PAGE_KEYS, POWER_PAGE_KEYS, READOUT_KEYS,
 };
 pub use legacy::{desktop_config_dir, migrated_state, overlay_enabled, settings};
 pub use lighting::{

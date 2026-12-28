@@ -14,7 +14,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Daemon from './daemon.js';
 import {Graphs, sensorPicker} from './graphs.js';
-import {Readout} from './readout.js';
+import {Choices, Readout} from './readout.js';
 import {OVERVIEW, Sampler} from './sensors.js';
 import * as Settings from './settings.js';
 import {column, label, mark, segment} from './widgets.js';
@@ -60,7 +60,10 @@ class Overlay {
     constructor(sampler, graphs, readout, readoutChanged, closed) {
         this._sampler = sampler;
         this._graphs = graphs;
-        this._picker = null;
+        // The box beside the panel, and which one it is.
+        this._side = null;
+        this._sideName = '';
+        this._choices = null;
         this._readout = readout;
         this._readoutChanged = readoutChanged;
         this._closed = closed;
@@ -84,7 +87,7 @@ class Overlay {
         this._buildPanel();
         this._space.connect('button-press-event', (_actor, event) => {
             const target = global.stage.get_event_actor(event);
-            if (this._panel.contains(target) || this._picker?.contains(target) || this._graphs.contains(target))
+            if (this._panel.contains(target) || this._side?.contains(target) || this._graphs.contains(target))
                 return Clutter.EVENT_PROPAGATE;
             this.close();
             return Clutter.EVENT_STOP;
@@ -205,31 +208,47 @@ class Overlay {
 
     /** Also opens the graphs chosen before. */
     _togglePicker() {
-        if (this._picker) {
-            this._picker.destroy();
-            this._picker = null;
+        if (this._closeSide() === 'sensors')
             return;
-        }
         this._graphs.open();
-        this._picker = sensorPicker(this._graphs, () => this._togglePicker());
-        this._layer.add_child(this._picker);
-        this._picker.set_position(Math.max(0, this._panel.x - this._picker.width - 12), this._panel.y);
+        this._openSide('sensors', sensorPicker(this._graphs, () => this._closeSide()));
+    }
+
+    _toggleChoices() {
+        if (this._closeSide() === 'readout')
+            return;
+        this._choices = new Choices(this._readout, change => this._setReadout(change), () => this._closeSide());
+        this._openSide('readout', this._choices.actor);
+    }
+
+    _openSide(name, actor) {
+        this._side = actor;
+        this._sideName = name;
+        this._layer.add_child(actor);
+        actor.set_position(Math.max(0, this._panel.x - actor.width - 12), this._panel.y);
+    }
+
+    /** Returns what was open. */
+    _closeSide() {
+        const name = this._sideName;
+        this._side?.destroy();
+        this._side = null;
+        this._sideName = '';
+        this._choices = null;
+        return name;
     }
 
     _buildReadout() {
-        this._panel.add_child(label('Pinned readout', 'victus-hub-sub victus-hub-section'));
+        const head = new St.BoxLayout({style_class: 'victus-hub-section'});
+        head.add_child(label('Pinned readout', 'victus-hub-sub', {x_expand: true}));
+        this._customize = new St.Button({label: 'Customize', style_class: 'victus-hub-small', can_focus: true});
+        this._customize.connect('clicked', () => this._toggleChoices());
+        head.add_child(this._customize);
+        this._panel.add_child(head);
         const [corners, cornerButtons] = segment([['off', 'Off'], ...Settings.CORNERS], key =>
             this._setReadout(key === 'off' ? {pinned: false} : {pinned: true, corner: key}));
         this._corners = cornerButtons;
         this._panel.add_child(corners);
-
-        this._backgroundRow = column();
-        this._backgroundRow.add_child(label('Readout background', 'victus-hub-sub victus-hub-section'));
-        const [backgrounds, backgroundButtons] = segment(Settings.BACKGROUNDS.map(value => [value, `${value}%`]), background =>
-            this._setReadout({background}));
-        this._backgrounds = backgroundButtons;
-        this._backgroundRow.add_child(backgrounds);
-        this._panel.add_child(this._backgroundRow);
         this._markReadout();
     }
 
@@ -244,10 +263,14 @@ class Overlay {
     }
 
     _markReadout() {
-        const {pinned, corner, background} = this._readout;
+        const {pinned, corner} = this._readout;
         mark(this._corners, pinned ? corner : 'off');
-        mark(this._backgrounds, background);
-        this._backgroundRow.visible = pinned;
+        this._choices?.mark(this._readout);
+        this._customize.opacity = pinned ? 255 : 0;
+        this._customize.reactive = pinned;
+        this._customize.can_focus = pinned;
+        if (!pinned && this._sideName === 'readout')
+            this._closeSide();
     }
 
     _showStatus(text) {

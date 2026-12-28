@@ -10,7 +10,50 @@ fn the_script_knows_whom_to_tell() {
 }
 
 #[test]
-fn no_frames_are_not_a_rate() {
-    assert_eq!(parse("144"), Some(144));
-    for text in ["0", "", "-1", "12.5"] { assert_eq!(parse(text), None, "{text}"); }
+fn reports_are_read_or_refused() {
+    assert_eq!(parse("3 5000 40 20 0"), Some(Report { window: 3, now: 5000.0, times: vec![4960.0, 4980.0, 5000.0] }));
+    assert_eq!(parse("3 5000"), Some(Report { window: 3, now: 5000.0, times: vec![] }));
+    for text in ["", "3", "3 x", "-1 5000", "3 5000 x", "3 5000 -4", "3 NaN"] { assert_eq!(parse(text), None, "{text}"); }
+}
+
+fn steady(count: usize, length: f64) -> FrameTimes {
+    let mut frames = FrameTimes::default();
+    for index in 0..count { frames.add(index as f64 * length); }
+    frames
+}
+
+#[test]
+fn a_steady_game_has_the_same_rate_everywhere() {
+    let mut frames = steady(1001, 10.0);
+    let rates = frames.read(10_000.0);
+    assert!((rates.fps.unwrap() - 100.0).abs() < 0.01 && (rates.low.unwrap() - 100.0).abs() < 0.01, "{rates:?}");
+    assert_eq!(rates.graph.len(), SLICES);
+    assert!(rates.graph.iter().all(|slice| *slice == Some(10.0)));
+}
+
+#[test]
+fn stutters_lower_the_low_and_stand_out() {
+    let mut frames = FrameTimes::default();
+    let mut time = 0.0;
+    for index in 1..=1000 {
+        time += if index % 50 == 0 { 50.0 } else { 10.0 };
+        frames.add(time);
+    }
+    let rates = frames.read(time);
+    assert!((rates.low.unwrap() - 20.0).abs() < 0.01, "{:?}", rates.low);
+    assert!(rates.fps.unwrap() > 80.0);
+    assert!(rates.graph.iter().flatten().any(|length| (*length - 50.0).abs() < 0.01));
+}
+
+#[test]
+fn too_little_is_not_a_rate() {
+    assert_eq!(FrameTimes::default().read(0.0), Rates::default());
+    assert_eq!(steady(1, 10.0).read(0.0), Rates::default());
+    assert_eq!(steady(300, 10.0).read(3000.0).low, None, "a 1% low from three frames");
+    assert_eq!(steady(1001, 10.0).read(12_000.0), Rates::default(), "a game that stopped still had a rate");
+    // Ten seconds of loading are no frame, and frames older than a minute go.
+    let mut frames = steady(1001, 10.0);
+    for index in 0..=1000 { frames.add(20_000.0 + f64::from(index) * 10.0); }
+    assert!((frames.read(30_000.0).low.unwrap() - 100.0).abs() < 0.01);
+    assert_eq!(frames.read(90_000.0), Rates::default());
 }

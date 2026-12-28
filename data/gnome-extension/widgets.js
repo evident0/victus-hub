@@ -1,7 +1,9 @@
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+import {CheckBox} from 'resource:///org/gnome/shell/ui/checkBox.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 export function column(params = {}) {
@@ -45,6 +47,28 @@ export function mark(buttons, chosen) {
         else
             button.remove_style_pseudo_class('checked');
     }
+}
+
+/** `changed` gets whether the box is checked. */
+export function checkBox(name, on, changed) {
+    const check = new CheckBox(name);
+    check.add_style_class_name('victus-hub-check');
+    check.getLabelActor().ellipsize = Pango.EllipsizeMode.NONE;
+    check.checked = on;
+    check.connect('clicked', () => changed(check.checked));
+    return check;
+}
+
+/** A box beside the panel, with a title and a button that closes it. */
+export function sideBox(title, close) {
+    const box = column({style_class: 'victus-hub-picker', reactive: true, x_expand: false});
+    const head = new St.BoxLayout({style_class: 'victus-hub-graphs-title'});
+    head.add_child(label(title, 'victus-hub-title', {x_expand: true}));
+    const button = new St.Button({label: '✕', accessible_name: 'Close list', style_class: 'victus-hub-small', can_focus: true});
+    button.connect('clicked', close);
+    head.add_child(button);
+    box.add_child(head);
+    return box;
 }
 
 /** A fullscreen window could otherwise go to the screen without what is above it. */

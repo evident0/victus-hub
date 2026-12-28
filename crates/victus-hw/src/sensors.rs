@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use victus_core::{CpuPowerSample, ExtraSensor, SensorReading, SensorSnapshot};
+use victus_core::{CpuPowerSample, ExtraSensor, SensorReading, SensorSnapshot, GPU_QUERY_KEYS};
 
 use crate::nvidia::{amd_or_nouveau_temp_c, nvidia_hwmon_temp_c, runtime_suspended, NvidiaFields};
 use crate::sysfs::{find_hwmon, hwmon_dirs, read_int, read_text};
@@ -100,13 +100,16 @@ impl SensorSampler {
                 snap.ram_total_gb = total;
             }
         }
+        if wanted("cpu-clock") {
+            snap.cpu_clock_mhz = read_frequencies(cpu_root).iter().map(|sensor| sensor.numeric_value).reduce(f64::max);
+        }
         if wanted("cpu-frequency") {
             snap.extra_sensors.extend(read_frequencies(cpu_root));
         }
         if wanted("lm-sensors") {
             snap.extra_sensors.extend(read_lm(hwmon_class, disable_nvidia || gpu_suspended));
         }
-        if keys.iter().any(|key| matches!(key.as_str(), "gpu-temp" | "gpu-usage" | "gpu-power")) {
+        if keys.iter().any(|key| GPU_QUERY_KEYS.contains(&key.as_str())) {
             fill_gpu(&mut snap, keys, gpu, gpu_suspended, disable_nvidia, nvidia_present, hwmon_class);
         }
         snap
@@ -382,6 +385,11 @@ fn fill_gpu(
         if wanted("gpu-usage") {
             snap.gpu_usage = SensorReading::with_source("N/A", "dGPU off or unavailable");
         }
+        if wanted("gpu-clock") || wanted("gpu-memory") {
+            let (clock, memory) = read_amd_gpu(hwmon_class);
+            if wanted("gpu-clock") { snap.gpu_clock_mhz = clock; }
+            if wanted("gpu-memory") { (snap.gpu_memory_used_gb, snap.gpu_memory_total_gb) = memory.unzip(); }
+        }
         return;
     }
     let fields = gpu.cloned().unwrap_or_default();
@@ -391,6 +399,11 @@ fn fill_gpu(
         if wanted("gpu-power") { snap.gpu_power = idle.clone(); }
         if wanted("gpu-usage") { snap.gpu_usage = idle; }
         return;
+    }
+    if wanted("gpu-clock") { snap.gpu_clock_mhz = fields.clock_mhz; }
+    if wanted("gpu-memory") {
+        snap.gpu_memory_used_gb = fields.memory_used_gb;
+        snap.gpu_memory_total_gb = fields.memory_total_gb;
     }
     if wanted("gpu-temp") {
         match fields.temp_c.or_else(|| nvidia_hwmon_temp_c(hwmon_class)) {
@@ -416,6 +429,18 @@ fn fill_gpu(
             None => snap.gpu_usage = SensorReading::with_source("Unavailable", "no NVIDIA utilization (NVML/smi)"),
         }
     }
+}
+
+/// Clock in MHz, and used and total memory in GB, of the AMD GPU with the most
+/// memory. The one inside the processor has less.
+fn read_amd_gpu(hwmon_class: &Path) -> (Option<f64>, Option<(f64, f64)>) {
+    const GB: f64 = 1_073_741_824.0;
+    let memory = |hwmon: &Path, name: &str| read_int(&hwmon.join("device").join(name)).map(|bytes| bytes as f64 / GB);
+    let gpus = hwmon_dirs(hwmon_class).into_iter().filter(|hwmon| read_text(&hwmon.join("name")).as_deref() == Some("amdgpu"));
+    let Some((hwmon, total)) = gpus.map(|hwmon| { let total = memory(&hwmon, "mem_info_vram_total"); (hwmon, total) })
+        .max_by(|left, right| left.1.unwrap_or(0.0).total_cmp(&right.1.unwrap_or(0.0))) else { return (None, None) };
+    let clock = read_int(&hwmon.join("freq1_input")).map(|hertz| hertz as f64 / 1_000_000.0);
+    (clock, memory(&hwmon, "mem_info_vram_used").zip(total))
 }
 
 fn read_gpu_power(hwmon_class: &Path) -> SensorReading {

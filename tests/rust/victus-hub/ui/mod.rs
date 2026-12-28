@@ -717,25 +717,59 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     assert!(panel.status.is_visible() && panel.status.text().contains("pending"));
     assert!(on(&panel.profiles[2]), "a refused choice was marked");
 
-    let start = readout::Settings { pinned: false, corner: readout::Corner::TopLeft, background: 75 };
+    let start = readout::Settings::default();
     let chosen = std::rc::Rc::new(std::cell::Cell::new(start));
     let seen = std::rc::Rc::clone(&chosen);
     panel.connect_readout(start, move |settings| { seen.set(settings); Ok(()) });
-    assert!(on(&panel.corners[0]) && !panel.background_row.get_visible());
-    panel.corners[4].emit_clicked();
-    panel.backgrounds[1].emit_clicked();
-    assert_eq!(chosen.get(), readout::Settings { pinned: true, corner: readout::Corner::BottomRight, background: 25 });
-    assert!(on(&panel.corners[4]) && !on(&panel.corners[0]) && on(&panel.backgrounds[1]) && panel.background_row.get_visible());
-    panel.corners[0].emit_clicked();
-    assert_eq!(chosen.get(), readout::Settings { pinned: false, corner: readout::Corner::BottomRight, background: 25 });
-    assert!(!panel.background_row.get_visible());
+    assert!(on(&panel.spots[0]) && !panel.customize.is_sensitive());
+    panel.spots[6].emit_clicked();
+    panel.customize.emit_clicked();
+    {
+        let choices = panel.choices.borrow();
+        let choices = choices.as_ref().expect("choices for the readout");
+        assert!(on(&choices.layouts[0]) && on(&choices.sizes[1]) && on(&choices.backgrounds[3]));
+        choices.layouts[1].emit_clicked();
+        choices.sizes[2].emit_clicked();
+        choices.backgrounds[1].emit_clicked();
+        assert!(on(&choices.layouts[1]) && on(&choices.sizes[2]) && on(&choices.backgrounds[1]) && !on(&choices.backgrounds[3]));
+    }
+    let wanted = readout::Settings {
+        pinned: true, spot: readout::Spot::BottomRight, background: 25, layout: readout::Layout::Line, size: readout::TextSize::Large, ..start
+    };
+    assert_eq!(chosen.get(), wanted);
+    assert!(on(&panel.spots[6]) && !on(&panel.spots[0]));
+    panel.spots[0].emit_clicked();
+    assert_eq!(chosen.get(), readout::Settings { pinned: false, ..wanted });
+    assert!(panel.choices.borrow().is_none() && panel.side.borrow().is_none(), "choices for no readout");
+    let seen = std::rc::Rc::clone(&chosen);
+    let (_, items) = readout_choices::Choices::new(start, move |change| { let mut settings = seen.get(); change(&mut settings); seen.set(settings); });
+    chosen.set(start);
+    assert!(items[0].is_active() && !items[8].is_active());
+    items[0].set_active(false);
+    items[8].set_active(true);
+    assert_eq!(chosen.get().show, start.show.with(readout::Item::Fps, false).with(readout::Item::Vram, true));
+
+    let strip = readout_view::Readout::new(gtk4::ApplicationWindow::new(&app), readout::Settings { layout: readout::Layout::Line, ..start });
+    let shown = strip.content_size();
+    strip.count_frames(true);
+    let counted = strip.content_size();
+    assert!(counted.0 > shown.0 && counted.1 == shown.1, "{shown:?} {counted:?}");
+    strip.show(Some(&sensors));
+    let read = strip.content_size();
+    strip.apply(readout::Settings { layout: readout::Layout::Line, size: readout::TextSize::Large, ..start });
+    assert!(strip.content_size().0 > read.0 && strip.content_size().1 > read.1);
+    strip.apply(start);
+    assert!(strip.content_size().1 > strip.content_size().0 / 2, "a card is not a strip");
+    strip.apply(readout::Settings { show: readout::Items::of(&[]), ..start });
+    assert_eq!(strip.content_size(), (0, 0));
+    strip.window.destroy();
 
     let conf = scratch.join("overlay.conf");
     let sampler = sampler::Sampler::new(scratch.join("daemon.sock"));
     let graphs = graphs::Graphs::new(Rc::clone(&sampler), conf.clone());
     panel.connect_graphs(&graphs);
     panel.graph.emit_clicked();
-    assert!(panel.picker.borrow().is_some() && !graphs.open.get(), "an empty graph window opened");
+    assert!(panel.side.borrow().is_some() && !graphs.open.get(), "an empty graph window opened");
     let (_, _, checks) = graphs::picker(&graphs);
     checks[0].set_active(true);
     assert!(graphs.open.get() && graphs.root.parent().is_some());

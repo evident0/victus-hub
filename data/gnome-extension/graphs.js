@@ -2,15 +2,13 @@
 // screen after the overlay closes if it is pinned.
 
 import Clutter from 'gi://Clutter';
-import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {CheckBox} from 'resource:///org/gnome/shell/ui/checkBox.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {SENSORS} from './sensors.js';
 import * as Settings from './settings.js';
-import {addAbove, column, label, removeAbove} from './widgets.js';
+import {addAbove, checkBox, column, label, removeAbove, sideBox} from './widgets.js';
 
 const SAMPLES = 500;
 const LEAST_WIDTH = 260;
@@ -451,20 +449,8 @@ export class Graphs {
 
 /** The list of sensors with a check box for each. */
 export function sensorPicker(graphs, close) {
-    const box = column({style_class: 'victus-hub-picker', reactive: true, x_expand: false});
-    const head = new St.BoxLayout({style_class: 'victus-hub-graphs-title'});
-    head.add_child(label('Graph sensors', 'victus-hub-title', {x_expand: true}));
-    const button = new St.Button({label: '✕', accessible_name: 'Close list', style_class: 'victus-hub-small', can_focus: true});
-    button.connect('clicked', close);
-    head.add_child(button);
-    box.add_child(head);
-    for (const {key, name} of SENSORS) {
-        const check = new CheckBox(name);
-        check.add_style_class_name('victus-hub-check');
-        check.getLabelActor().ellipsize = Pango.EllipsizeMode.NONE;
-        check.checked = graphs.chosen.includes(key);
-        check.connect('clicked', () => graphs.choose(key, check.checked));
-        box.add_child(check);
-    }
+    const box = sideBox('Graph sensors', close);
+    for (const {key, name} of SENSORS)
+        box.add_child(checkBox(name, graphs.chosen.includes(key), on => graphs.choose(key, on)));
     return box;
 }

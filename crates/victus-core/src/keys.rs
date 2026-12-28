@@ -18,7 +18,10 @@ pub const FANS_PAGE_KEYS: &[&str] = &["cpu-fan", "gpu-fan"];
 pub const KEYBOARD_PAGE_KEYS: &[&str] = &[];
 pub const SETTINGS_PAGE_KEYS: &[&str] = &[];
 
-pub const GPU_QUERY_KEYS: &[&str] = &["gpu-temp", "gpu-usage", "gpu-power"];
+/// Each of these wakes the GPU's reader.
+pub const GPU_QUERY_KEYS: &[&str] = &["gpu-temp", "gpu-usage", "gpu-power", "gpu-clock", "gpu-memory"];
+/// No page shows these. The overlay's readout does.
+pub const READOUT_KEYS: &[&str] = &["cpu-clock", "gpu-clock", "gpu-memory", "battery"];
 
 pub fn sensors_page_keys() -> Vec<&'static str> {
     let mut keys = HOME_PAGE_KEYS.to_vec();
@@ -32,7 +35,9 @@ pub fn sensors_page_keys() -> Vec<&'static str> {
 }
 
 pub fn requestable_keys() -> Vec<&'static str> {
-    sensors_page_keys()
+    let mut keys = sensors_page_keys();
+    keys.extend(READOUT_KEYS);
+    keys
 }
 
 pub fn keys_for_page(index: usize) -> Vec<&'static str> {

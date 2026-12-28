@@ -1,8 +1,9 @@
 use super::*;
 use crate::ui::graphs::GraphSettings;
-use crate::ui::readout::{Corner, Settings};
+use crate::ui::frames::FrameTimes;
+use crate::ui::readout::{rows, Item, Items, Layout, Level, Settings, Spot, TextSize};
 use serde_json::{json, Value};
-use victus_core::{config_to_value, fan_mode_steps, FanConfig, FanMode};
+use victus_core::{snapshot_to_value, config_to_value, fan_mode_steps, FanConfig, FanMode, SensorSnapshot};
 
 #[test]
 fn installing_writes_the_extension_and_updates_an_old_one() {
@@ -44,6 +45,50 @@ fn sensor_list() -> Value {
     crate::ui::pages::graphable_sensors().map(|meta| json!([meta.key, meta.name, meta.unit, meta.max as i64])).collect()
 }
 
+/// What both readouts have to say about the same sensors.
+fn readout_cases() -> Value {
+    let mut full = SensorSnapshot {
+        cpu_temp_c: Some(71.6), cpu_usage_pct: Some(43.2), cpu_clock_mhz: Some(4213.0), gpu_temp_c: Some(96.0), gpu_usage_pct: Some(99.0),
+        gpu_clock_mhz: Some(2310.0), gpu_memory_used_gb: Some(5.32), gpu_memory_total_gb: Some(7.99), ram_used_gb: Some(9.12),
+        ram_total_gb: Some(14.9), battery_pct: Some(15.0), plugged_in: Some(false), ..Default::default()
+    };
+    for (reading, text) in [(&mut full.cpu_power, "38.4 W"), (&mut full.gpu_power, "92.1 W"), (&mut full.cpu_fan, "3400 RPM"), (&mut full.gpu_fan, "3600 RPM")] {
+        reading.value = text.into();
+    }
+    let mut poor = SensorSnapshot { cpu_temp_c: Some(90.0), battery_pct: Some(87.0), plugged_in: Some(true), ..Default::default() };
+    for reading in [&mut poor.cpu_power, &mut poor.gpu_fan] { reading.value = "Unavailable".into(); }
+    poor.gpu_temp.value = "Suspended".into();
+    let mut off = poor.clone();
+    off.gpu_temp.value = "Disabled".into();
+    let mut cases = Vec::new();
+    for show in [Item::ALL.to_vec(), vec![Item::Cpu, Item::Gpu, Item::Fans], vec![Item::Vram, Item::Time], vec![Item::Fps, Item::Clocks], vec![]] {
+        let items = Items::of(&show);
+        let keys = show.iter().map(|item| item.key()).collect::<Vec<_>>();
+        for sensors in [None, Some(&full), Some(&poor), Some(&off)] {
+            let expected = rows(items, sensors, "17:05").into_iter().map(|row| {
+                let level = match row.level { Level::Usual => "usual", Level::Warm => "warm", Level::Hot => "hot" };
+                json!([row.name, row.value, level, row.details])
+            }).collect::<Vec<_>>();
+            cases.push(json!({"show": keys, "sensors": sensors.map(snapshot_to_value), "rows": expected, "keys": items.sensor_keys()}));
+        }
+    }
+    Value::Array(cases)
+}
+
+/// The rates of some games.
+fn frame_cases() -> Value {
+    [(1200, 6.9, 40, 33.0), (700, 16.7, 1000, 0.0), (300, 10.0, 7, 25.0), (1, 5.0, 2, 5.0), (5000, 4.0, 90, 1200.0)].into_iter().map(|(count, length, every, slow)| {
+        let (mut frames, mut times, mut time) = (FrameTimes::default(), Vec::new(), 5000.0);
+        for index in 1..=count {
+            time += if index % every == 0 { slow } else { length };
+            frames.add(time);
+            times.push(time);
+        }
+        let rates = frames.read(time + 3.0);
+        json!({"times": times, "now": time + 3.0, "fps": rates.fps, "low": rates.low, "graph": rates.graph})
+    }).collect()
+}
+
 /// The extension has its own copy of the fan modes, the sensors and the
 /// settings of the readout and graphs, which have to agree with ours. Needs gjs.
 #[test]
@@ -64,6 +109,7 @@ fn the_extension_agrees_with_this_program() {
         import {{fanMode, withFanMode, parseAnswer, vitalDetail}} from './daemon.js';
         import * as Settings from './settings.js';
         import {{SENSORS}} from './sensors.js';
+        import {{FrameTimes}} from './fps.js';
         const same = (a, b) => {{ if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${{JSON.stringify(a)}} is not ${{JSON.stringify(b)}}`); }};
         for (const {{start, mode, expected}} of {cases}) {{
             const result = withFanMode(start, mode);
@@ -77,12 +123,24 @@ fn the_extension_agrees_with_this_program() {
         same(message, 'access denied');
         same(vitalDetail('45.4 W', '2100 RPM'), '45 W · 2100 RPM');
         same(vitalDetail('Unavailable', 'Unavailable'), '');
-        same(Settings.readoutTexts(null), [['—', '—', ''], ['—', '—', ''], ['', '—', '']]);
+        for (const {{show, sensors, rows, keys}} of {readouts}) {{
+            same(Settings.readoutRows(show, sensors, '17:05').map(({{name, value, level, details}}) => [name, value, level, details]), rows);
+            same([...Settings.sensorKeys(show)].sort(), keys.sort());
+        }}
+        const close = (a, b) => {{ if (a !== b && !(Math.abs(a - b) < 1e-6)) throw new Error(`${{a}} is not ${{b}}`); }};
+        for (const {{times, now, fps, low, graph}} of {games}) {{
+            const frames = new FrameTimes();
+            times.forEach(time => frames.add(time));
+            const rates = frames.read(now);
+            close(rates.fps, fps);
+            close(rates.low, low);
+            same(rates.graph.length, graph.length);
+            graph.forEach((length, index) => close(rates.graph[index], length));
+        }}
         const sensors = {{cpu_temp_c: 71.6, cpu_usage_pct: 43.2, cpu_power: ['38.4 W', ''], gpu_temp_c: null, gpu_usage_pct: null,
             gpu_power: ['Unavailable', ''], ram_usage_pct: 61, ram_used_gb: 9.12}};
-        same(Settings.readoutTexts(sensors), [['72°', '43%', '38 W'], ['—', '—', ''], ['', '61%', '9.1 GB']]);
-        same(Settings.load(), {{pinned: true, corner: 'bottom-left', background: 50}});
-        Settings.save({{pinned: false, corner: 'top-right', background: 0}});
+        same(Settings.load(), {{pinned: true, corner: 'bottom', background: 50, layout: 'line', size: 'large', show: ['cpu', 'time']}});
+        Settings.save({{pinned: false, corner: 'top-right', background: 0, layout: 'card', size: 'small', show: ['fps', 'vram']}});
         same(SENSORS.map(({{key, name, unit, max}}) => [key, name, unit, max]), {sensors});
         const reading = {{...sensors, cpu_temp: ['71.6 C', ''], pwm_value: ['120 / 255', '']}};
         const find = key => SENSORS.find(sensor => sensor.key === key);
@@ -92,17 +150,21 @@ fn the_extension_agrees_with_this_program() {
         same(Settings.loadGraphs(), {{sensors: ['cpu-temp', 'gpu-fan'], shown: true, pinned: true, x: 1, y: 2, width: 300, height: 50}});
         Settings.saveGraphs({{sensors: ['ram-usage'], shown: true, pinned: false, x: 3.4, y: 4, width: 500, height: 90}});
         print('passed');
-    ", cases = Value::Array(cases), sensors = sensor_list());
+    ", cases = Value::Array(cases), sensors = sensor_list(), readouts = readout_cases(), games = frame_cases());
     fs::write(root.join("test.js"), script).unwrap();
     // Both programs have to understand each other's file.
     let conf = root.join("victus-hub/overlay.conf");
-    let ours = Settings { pinned: true, corner: Corner::BottomLeft, background: 50 };
+    let ours = Settings {
+        pinned: true, spot: Spot::Bottom, background: 50, layout: Layout::Line, size: TextSize::Large, show: Items::of(&[Item::Cpu, Item::Time]),
+    };
     ours.save(&conf).unwrap();
     GraphSettings { sensors: vec!["cpu-temp", "gpu-fan"], shown: true, pinned: true, x: 1, y: 2, width: 300, height: 50 }.save(&conf).unwrap();
     match std::process::Command::new("gjs").arg("-m").arg(root.join("test.js")).env("XDG_CONFIG_HOME", &root).output() {
         Ok(output) => {
             assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "passed", "{}", String::from_utf8_lossy(&output.stderr));
-            assert_eq!(Settings::load(&conf), Settings { pinned: false, corner: Corner::TopRight, background: 0 });
+            assert_eq!(Settings::load(&conf), Settings {
+                pinned: false, spot: Spot::TopRight, background: 0, layout: Layout::Card, size: TextSize::Small, show: Items::of(&[Item::Fps, Item::Vram]),
+            });
             assert_eq!(GraphSettings::load(&conf), GraphSettings { sensors: vec!["ram-usage"], shown: true, pinned: false, x: 3, y: 4, width: 500, height: 90 });
         }
         Err(error) => eprintln!("skipped: gjs: {error}"),
