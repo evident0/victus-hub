@@ -103,6 +103,13 @@ pub struct SensorSnapshot {
     pub ram_usage_pct: Option<f64>,
     pub ram_used_gb: Option<f64>,
     pub ram_total_gb: Option<f64>,
+    /// The fastest core.
+    pub cpu_clock_mhz: Option<f64>,
+    pub gpu_clock_mhz: Option<f64>,
+    pub gpu_memory_used_gb: Option<f64>,
+    pub gpu_memory_total_gb: Option<f64>,
+    pub battery_pct: Option<f64>,
+    pub plugged_in: Option<bool>,
     pub extra_sensors: Vec<ExtraSensor>,
 }
 
@@ -127,6 +134,12 @@ impl Default for SensorSnapshot {
             ram_usage_pct: None,
             ram_used_gb: None,
             ram_total_gb: None,
+            cpu_clock_mhz: None,
+            gpu_clock_mhz: None,
+            gpu_memory_used_gb: None,
+            gpu_memory_total_gb: None,
+            battery_pct: None,
+            plugged_in: None,
             extra_sensors: Vec::new(),
         }
     }
@@ -189,6 +202,12 @@ pub fn snapshot_to_value(snap: &SensorSnapshot) -> Value {
     payload.insert("ram_usage_pct".into(), json!(snap.ram_usage_pct));
     payload.insert("ram_used_gb".into(), json!(snap.ram_used_gb));
     payload.insert("ram_total_gb".into(), json!(snap.ram_total_gb));
+    payload.insert("cpu_clock_mhz".into(), json!(snap.cpu_clock_mhz));
+    payload.insert("gpu_clock_mhz".into(), json!(snap.gpu_clock_mhz));
+    payload.insert("gpu_memory_used_gb".into(), json!(snap.gpu_memory_used_gb));
+    payload.insert("gpu_memory_total_gb".into(), json!(snap.gpu_memory_total_gb));
+    payload.insert("battery_pct".into(), json!(snap.battery_pct));
+    payload.insert("plugged_in".into(), json!(snap.plugged_in));
     let extras = snap
         .extra_sensors
         .iter()
@@ -249,6 +268,12 @@ pub fn snapshot_from_value(data: &Value) -> HubResult<SensorSnapshot> {
         ram_usage_pct: optional_float(data.get("ram_usage_pct")),
         ram_used_gb: optional_float(data.get("ram_used_gb")),
         ram_total_gb: optional_float(data.get("ram_total_gb")),
+        cpu_clock_mhz: optional_float(data.get("cpu_clock_mhz")),
+        gpu_clock_mhz: optional_float(data.get("gpu_clock_mhz")),
+        gpu_memory_used_gb: optional_float(data.get("gpu_memory_used_gb")),
+        gpu_memory_total_gb: optional_float(data.get("gpu_memory_total_gb")),
+        battery_pct: optional_float(data.get("battery_pct")),
+        plugged_in: data.get("plugged_in").and_then(Value::as_bool),
         extra_sensors: extras,
     })
 }

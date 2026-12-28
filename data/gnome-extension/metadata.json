@@ -1,0 +1,7 @@
+{
+  "uuid": "victus-hub@evident0.github.io",
+  "name": "Victus Hub Overlay",
+  "description": "Power mode, fan mode and temperatures over any app with Shift+F2. Needs Victus Hub.",
+  "url": "https://github.com/evident0/victus-hub",
+  "shell-version": ["46", "47", "48", "49", "50", "51"]
+}

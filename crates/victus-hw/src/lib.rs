@@ -21,7 +21,7 @@ pub use cpufreq::{apply_limits, read_policies, FrequencyPolicy};
 pub use gpu_clients::{gpu_can_sleep, GpuClients};
 pub use nvidia::{
     amd_or_nouveau_temp_c, note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv, read_smi_line,
-    runtime_suspended, smi_due, Nvml, NvidiaFields, SmiBackoff,
+    runtime_suspended, smi_due, Nvml, NvidiaFields, NvidiaWanted, SmiBackoff,
 };
 pub use perkey::{sample_keys, HidPaths, PerKeyKeyboard};
 pub use rapl::RaplSampler;

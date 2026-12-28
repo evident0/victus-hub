@@ -12,7 +12,7 @@ use gtk4::{Align, Box, DrawingArea, Entry, Label, Orientation};
 
 use super::paint;
 
-const CAPACITY: usize = 500;
+pub(super) const CAPACITY: usize = 500;
 const PREVIEW_SEED: usize = CAPACITY;
 
 pub struct Sample {
@@ -358,7 +358,7 @@ fn preview_value(key: &str, step: u64) -> f64 {
     }
 }
 
-fn group_accent(group: &str) -> (f64, f64, f64) {
+pub(super) fn group_accent(group: &str) -> (f64, f64, f64) {
     match group {
         "CPU" => paint::unit_rgb("#f04b4b"),
         "GPU" => paint::unit_rgb("#3aaeef"),

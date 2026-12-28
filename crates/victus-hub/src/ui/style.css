@@ -398,3 +398,67 @@ window.victus list.sensors > row:hover,
 window.victus list.sensors > row:selected { background: #202020; }
 window.victus list.sensors label.mono { color: #ededed; }
 window.victus list.sensors label.hot { color: #ff4444; }
+window.victus.overlay,
+window.victus.readout { background: transparent; }
+@keyframes overlay-in { from { opacity: 0; } }
+window.victus .overlay-space {
+  background: rgba(0, 0, 0, 0.35);
+  animation: overlay-in 150ms ease-out;
+}
+window.victus .overlay-panel {
+  background: rgba(22, 22, 22, 0.95);
+  border: 1px solid #343434;
+  border-radius: 14px;
+  padding: 20px;
+  margin: 24px;
+  min-width: 340px;
+}
+window.victus .overlay-tile {
+  background: #0f0f0f;
+  border-radius: 10px;
+  padding: 12px;
+}
+window.victus .overlay-temp { font-size: 30px; font-weight: 600; }
+window.victus progressbar > trough,
+window.victus progressbar > trough > progress {
+  border: none;
+  box-shadow: none;
+  border-radius: 99px;
+  min-height: 4px;
+  min-width: 0;
+}
+window.victus progressbar > trough { background: #313131; }
+window.victus .overlay-panel.eco progressbar > trough > progress { background: #2fbf8f; }
+window.victus .overlay-panel.balanced progressbar > trough > progress { background: #3f8cff; }
+window.victus .overlay-panel.performance progressbar > trough > progress { background: #e2572c; }
+window.victus .readout-panel { margin: 12px; }
+window.victus .graphs-panel {
+  background: rgba(22, 22, 22, 0.95);
+  border: 1px solid #343434;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+window.victus .graphs-small { color: #a8a8a8; font-size: 11px; }
+window.victus .graphs-value { color: #ffffff; font-weight: 700; font-feature-settings: "tnum"; }
+window.victus .graphs-grip { color: #a8a8a8; font-size: 14px; padding: 0 2px 0 14px; }
+window.victus button.graphs-button {
+  background: #202020;
+  border: none;
+  border-radius: 6px;
+  box-shadow: none;
+  color: #ededed;
+  font-size: 12px;
+  min-height: 0;
+  min-width: 0;
+  padding: 3px 9px;
+}
+window.victus button.graphs-button:hover { background: #343434; }
+window.victus button.graphs-button.on { background: #3f8cff; color: #ffffff; }
+window.victus .graphs-check { font-size: 13px; padding: 5px 2px; }
+window.victus .graphs-check > check {
+  background: #0f0f0f;
+  border: 1px solid #565656;
+  border-radius: 5px;
+  box-shadow: none;
+}
+window.victus .graphs-check > check:checked { background: #3f8cff; border-color: #3f8cff; color: #ffffff; }

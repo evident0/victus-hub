@@ -61,6 +61,11 @@ pub(crate) fn remember_hardware_shortcuts(offline: bool, conf: &Path, enabled: b
     remember_assignments(offline, conf, &[("keyboard/fn_shortcuts_enabled", value)], "keyboard shortcuts")
 }
 
+/// The tray reads this to know whether to take the overlay's key.
+pub(crate) fn remember_overlay(offline: bool, conf: &Path, enabled: bool) -> Result<(), String> {
+    remember_assignments(offline, conf, &[("overlay/enabled", bool_text(enabled))], "overlay setting")
+}
+
 /// Rewrite the local files from daemon state. Python does this on startup once
 /// the daemon has already been initialized, so a reopen cannot keep a stale copy.
 pub(crate) fn mirror_daemon(offline: bool, conf: &Path, intel: bool, state: &DaemonState) -> Result<(), String> {

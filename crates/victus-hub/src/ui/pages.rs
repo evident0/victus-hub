@@ -137,6 +137,8 @@ pub struct Settings {
     pub shortcut: Label,
     pub shortcut_set: Button,
     pub shortcut_clear: Button,
+    pub overlay: Switch,
+    pub overlay_status: Label,
     pub update: Button,
     pub update_status: Label,
     pub diagnostics: Button,
@@ -155,14 +157,14 @@ pub struct Built {
     pub settings: Settings,
 }
 
-struct SensorMeta {
-    key: &'static str,
-    group: &'static str,
-    name: &'static str,
-    unit: &'static str,
+pub(crate) struct SensorMeta {
+    pub(crate) key: &'static str,
+    pub(crate) group: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) unit: &'static str,
     graphable: bool,
     min: f64,
-    max: f64,
+    pub(crate) max: f64,
 }
 
 const BASE_SENSORS: &[SensorMeta] = &[
@@ -179,6 +181,11 @@ const BASE_SENSORS: &[SensorMeta] = &[
     SensorMeta { key: "profile", group: "System", name: "System Profile", unit: "", graphable: false, min: 0.0, max: 2.0 },
     SensorMeta { key: "ram-usage", group: "Memory", name: "RAM Usage", unit: "GB", graphable: true, min: 0.0, max: 64.0 },
 ];
+
+/// Those the overlay offers. The extension has the same list.
+pub(crate) fn graphable_sensors() -> impl Iterator<Item = &'static SensorMeta> {
+    BASE_SENSORS.iter().filter(|meta| meta.graphable)
+}
 
 pub fn fan_pairs(modes: &[String]) -> Vec<(&'static str, &'static str, &'static str)> {
     const ALL: &[(&str, &str, &str)] = &[
@@ -841,6 +848,17 @@ fn optional_row(title: &str, subtitle: &str, control: &Box, shown: bool) -> Box 
     wrap
 }
 
+/// A hidden line below a setting for what happened to it.
+fn note() -> Label {
+    let label = Label::new(None);
+    label.add_css_class("sub");
+    label.set_halign(Align::Start);
+    label.set_wrap(true);
+    label.set_xalign(0.0);
+    label.set_visible(false);
+    label
+}
+
 fn settings(host: &crate::HostView) -> (Box, Settings) {
     let page = Box::new(Orientation::Vertical, 0);
     page.add_css_class("victus-page");
@@ -908,13 +926,14 @@ fn settings(host: &crate::HostView) -> (Box, Settings) {
     controls.append(&shortcut_clear);
     body.append(&settings_row("Open with a key", "F or OMEN key, or Ctrl, Alt or Super + key", &controls));
     body.append(&widgets::hairline());
+    let overlay = widgets::switch();
+    let overlay_status = note();
+    overlay_status.set_margin_bottom(14);
+    body.append(&settings_row("Overlay", "Shift + F2 shows power mode, fans and temperatures over any app", &overlay));
+    body.append(&overlay_status);
+    body.append(&widgets::hairline());
     let update = pill("Check for updates");
-    let update_status = Label::new(None);
-    update_status.add_css_class("sub");
-    update_status.set_halign(Align::Start);
-    update_status.set_wrap(true);
-    update_status.set_xalign(0.0);
-    update_status.set_visible(false);
+    let update_status = note();
     body.append(&settings_row("Updates", "New versions from GitHub", &update));
     body.append(&update_status);
     let spacer = Box::new(Orientation::Vertical, 0);
@@ -936,6 +955,6 @@ fn settings(host: &crate::HostView) -> (Box, Settings) {
     version.add_css_class("footer-text");
     actions.append(&version);
     page.append(&actions);
-    let settings = Settings { head_status, battery, fan_modes, gpu_wrap, gpu_buttons, gain_wrap, gain, limit_wrap, limit, nvidia, hardware, shortcut, shortcut_set, shortcut_clear, update, update_status, diagnostics };
+    let settings = Settings { head_status, battery, fan_modes, gpu_wrap, gpu_buttons, gain_wrap, gain, limit_wrap, limit, nvidia, hardware, shortcut, shortcut_set, shortcut_clear, overlay, overlay_status, update, update_status, diagnostics };
     (page, settings)
 }

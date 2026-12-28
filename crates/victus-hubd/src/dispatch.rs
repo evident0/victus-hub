@@ -4,7 +4,7 @@ use std::time::Instant;
 use victus_core::{
     config_from_value, format_sensors_response, format_status, lighting_from_value, match_request, parse_ints,
     parse_json_object, power_from_value, unknown_sensor_keys, validate_frequency, validate_intel_power,
-    validate_ryzenadj, validate_shortcut, validate_undervolt, validate_curve_offset, UndervoltKind, HubError, HubResult, SensorSnapshot, valid_battery_limit, GPU_POWER_LEVELS, POWER_GAIN_MAX_W,
+    validate_ryzenadj, validate_shortcut, validate_undervolt, validate_curve_offset, UndervoltKind, HubError, HubResult, SensorSnapshot, valid_battery_limit, GPU_POWER_LEVELS, GPU_QUERY_KEYS, POWER_GAIN_MAX_W,
 };
 
 use crate::auth::Peer;
@@ -313,7 +313,7 @@ fn sensors<P: Platform>(runtime: &mut Runtime<P>, body: &str) -> HubResult<Strin
     }
     let disable = runtime.nvidia_queries_disabled();
     let snap = runtime.platform.sensors(&keys, disable);
-    if !keys.iter().any(|key| matches!(key.as_str(), "gpu-temp" | "gpu-usage" | "gpu-power")) && !runtime.fan_needs_gpu_temp() {
+    if !keys.iter().any(|key| GPU_QUERY_KEYS.contains(&key.as_str())) && !runtime.fan_needs_gpu_temp() {
         runtime.platform.release_gpu();
     }
     Ok(format_sensors_response(&snap))

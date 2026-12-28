@@ -13,6 +13,7 @@ use victus_core::{FanMode, UndervoltKind};
 
 use super::actions::*;
 use super::maintenance::Release;
+use super::overlay_setting::{ask_to_install, desktop, Desktop};
 use super::session::*;
 use super::shell::*;
 use super::view::*;
@@ -48,6 +49,7 @@ fn gtk_controls_preserve_pending_edits_and_wire_lighting_and_navigation() {
     verify_page_parity(&session);
     verify_undervolt_trial(&session);
     verify_download_button(&session);
+    verify_declined_extension(&session);
     assert!(!session.window.hides_on_close(), "closing the window exits the on-demand UI process");
     session.visible.store(false, std::sync::atomic::Ordering::Relaxed);
     session.window.set_visible(false);
@@ -621,4 +623,184 @@ fn the_download_button_sits_right_above_settings_when_there_is_an_update() {
     assert_eq!(paint::nav_page(true, true, 690.0, 31.0, y(paint::NAV_UPDATE) + 5.0), Some(paint::NAV_UPDATE));
     assert_eq!(paint::nav_page(true, false, 690.0, 31.0, y(paint::NAV_UPDATE) + 5.0), None);
     assert_eq!(paint::nav_page(true, false, 690.0, 31.0, y(5) + 5.0), Some(5));
+}
+
+#[test]
+fn the_overlay_setting_knows_the_desktop() {
+    for (names, wayland, expected) in [
+        ("GNOME", true, Desktop::Gnome),
+        ("ubuntu:GNOME", false, Desktop::Gnome),
+        ("KDE", true, Desktop::Kde),
+        ("KDE", false, Desktop::Unsupported),
+        ("sway", true, Desktop::OtherWayland),
+        ("X-Cinnamon", false, Desktop::Unsupported),
+        ("", true, Desktop::OtherWayland),
+    ] {
+        assert_eq!(desktop(names, wayland), expected, "{names} {wayland}");
+    }
+}
+
+/// Answers like the daemon and passes on what was asked, except for sensors.
+fn fake_daemon(socket: &std::path::Path) -> std::sync::mpsc::Receiver<String> {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            let answer = if line.starts_with("set-profile") { "ERR\thardware command already pending\n" } else { "OK\tfan-config\n" };
+            stream.write_all(answer.as_bytes()).unwrap();
+            tx.send(line.trim().to_owned()).unwrap();
+        }
+    });
+    rx
+}
+
+#[test]
+#[ignore = "requires a GTK display; run under Xvfb"]
+fn the_overlay_shows_the_laptop_and_sends_choices() {
+    gtk4::init().unwrap();
+    libadwaita::init().unwrap();
+    configure_font_rendering();
+    let app = libadwaita::Application::new(None, ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk4::gio::Cancellable>).unwrap();
+    let scratch = victus_core::offline_scratch("overlay");
+    let socket = scratch.join("daemon.sock");
+    let requests = fake_daemon(&socket);
+    let window = gtk4::ApplicationWindow::new(&app);
+    install_css(&window, &gtk4::CssProvider::new());
+    let panel = overlay::fill(&window, socket);
+    window.present();
+
+    let mut state = victus_core::state_to_value(&victus_core::DaemonState::default());
+    state["profile"] = 2.into();
+    state["capabilities"] = serde_json::json!({"fan_modes": ["auto", "max"]});
+    panel.show_state(&state);
+    let on = |button: &gtk4::Button| button.has_css_class("on");
+    assert_eq!(panel.profiles.iter().map(on).collect::<Vec<_>>(), [false, false, true]);
+    assert_eq!(panel.fans.iter().map(|(_, button)| on(button)).collect::<Vec<_>>(), [true, false, false, false]);
+    assert_eq!(panel.fans.iter().map(|(_, button)| button.get_visible()).collect::<Vec<_>>(), [true, false, true, false]);
+    assert!(panel.root.has_css_class("performance"));
+
+    let mut sensors = victus_core::SensorSnapshot { cpu_temp_c: Some(96.4), cpu_usage_pct: Some(34.0), ..Default::default() };
+    sensors.cpu_power.value = "45.2 W".into();
+    sensors.cpu_fan.value = "2100 RPM".into();
+    sensors.gpu_power.value = "Unavailable".into();
+    sensors.gpu_fan.value = "Unavailable".into();
+    panel.show_sensors(&sensors);
+    assert_eq!(panel.cpu.temp.text(), "96");
+    assert!(panel.cpu.temp.has_css_class("hot"));
+    assert_eq!(panel.cpu.usage.text(), "34%");
+    assert!((panel.cpu.bar.fraction() - 0.34).abs() < 0.001);
+    assert_eq!(panel.cpu.detail.text(), "45 W · 2100 RPM");
+    assert_eq!((panel.gpu.temp.text().as_str(), panel.gpu.detail.text().as_str()), ("—", ""));
+    assert_eq!(panel.ram.text(), "—");
+    assert_eq!(panel.ram_bar.fraction(), 0.0);
+
+    let wait = |done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done() && Instant::now() < end { glib::MainContext::default().iteration(false); std::thread::sleep(Duration::from_millis(1)); }
+        assert!(done());
+    };
+    panel.fans[2].1.emit_clicked();
+    assert!(!panel.fans[2].1.is_sensitive());
+    wait(&|| panel.fans[2].1.is_sensitive());
+    let request = requests.recv_timeout(Duration::from_secs(1)).unwrap();
+    let config = serde_json::from_str(request.strip_prefix("fan-config\t").unwrap()).unwrap();
+    assert_eq!(FanMode::from_config(&victus_core::config_from_value(&config)), FanMode::Max);
+    assert!(!panel.status.is_visible());
+    panel.profiles[0].emit_clicked();
+    wait(&|| panel.profiles[0].is_sensitive());
+    assert_eq!(requests.recv_timeout(Duration::from_secs(1)).unwrap(), "set-profile\t0");
+    assert!(panel.status.is_visible() && panel.status.text().contains("pending"));
+    assert!(on(&panel.profiles[2]), "a refused choice was marked");
+
+    let start = readout::Settings::default();
+    let chosen = std::rc::Rc::new(std::cell::Cell::new(start));
+    let seen = std::rc::Rc::clone(&chosen);
+    panel.connect_readout(start, move |settings| { seen.set(settings); Ok(()) });
+    assert!(on(&panel.spots[0]) && !panel.customize.is_sensitive());
+    panel.spots[6].emit_clicked();
+    panel.customize.emit_clicked();
+    {
+        let choices = panel.choices.borrow();
+        let choices = choices.as_ref().expect("choices for the readout");
+        assert!(on(&choices.layouts[0]) && on(&choices.sizes[1]) && on(&choices.backgrounds[3]));
+        choices.layouts[1].emit_clicked();
+        choices.sizes[2].emit_clicked();
+        choices.backgrounds[1].emit_clicked();
+        assert!(on(&choices.layouts[1]) && on(&choices.sizes[2]) && on(&choices.backgrounds[1]) && !on(&choices.backgrounds[3]));
+    }
+    let wanted = readout::Settings {
+        pinned: true, spot: readout::Spot::BottomRight, background: 25, layout: readout::Layout::Line, size: readout::TextSize::Large, ..start
+    };
+    assert_eq!(chosen.get(), wanted);
+    assert!(on(&panel.spots[6]) && !on(&panel.spots[0]));
+    panel.spots[0].emit_clicked();
+    assert_eq!(chosen.get(), readout::Settings { pinned: false, ..wanted });
+    assert!(panel.choices.borrow().is_none() && panel.side.borrow().is_none(), "choices for no readout");
+    let seen = std::rc::Rc::clone(&chosen);
+    let (_, items) = readout_choices::Choices::new(start, move |change| { let mut settings = seen.get(); change(&mut settings); seen.set(settings); });
+    chosen.set(start);
+    assert!(items[0].is_active() && !items[8].is_active());
+    items[0].set_active(false);
+    items[8].set_active(true);
+    assert_eq!(chosen.get().show, start.show.with(readout::Item::Fps, false).with(readout::Item::Vram, true));
+
+    let strip = readout_view::Readout::new(gtk4::ApplicationWindow::new(&app), readout::Settings { layout: readout::Layout::Line, ..start });
+    let shown = strip.content_size();
+    strip.count_frames(true);
+    let counted = strip.content_size();
+    assert!(counted.0 > shown.0 && counted.1 == shown.1, "{shown:?} {counted:?}");
+    strip.show(Some(&sensors));
+    let read = strip.content_size();
+    strip.apply(readout::Settings { layout: readout::Layout::Line, size: readout::TextSize::Large, ..start });
+    assert!(strip.content_size().0 > read.0 && strip.content_size().1 > read.1);
+    strip.apply(start);
+    assert!(strip.content_size().1 > strip.content_size().0 / 2, "a card is not a strip");
+    strip.apply(readout::Settings { show: readout::Items::of(&[]), ..start });
+    assert_eq!(strip.content_size(), (0, 0));
+    strip.window.destroy();
+
+    let conf = scratch.join("overlay.conf");
+    let sampler = sampler::Sampler::new(scratch.join("daemon.sock"));
+    let graphs = graphs::Graphs::new(Rc::clone(&sampler), conf.clone());
+    panel.connect_graphs(&graphs);
+    panel.graph.emit_clicked();
+    assert!(panel.side.borrow().is_some() && !graphs.open.get(), "an empty graph window opened");
+    let (_, _, checks) = graphs::picker(&graphs);
+    checks[0].set_active(true);
+    assert!(graphs.open.get() && graphs.root.parent().is_some());
+    let height = || graphs.root.measure(gtk4::Orientation::Vertical, -1).1;
+    let one = height();
+    checks[1].set_active(true);
+    checks[3].set_active(true);
+    assert!(height() >= one + 2 * 80, "the window did not grow with its graphs");
+    assert_eq!(sampler.keys(), ["cpu-temp", "cpu-usage", "gpu-temp"]);
+    checks[1].set_active(false);
+    graphs.pin.emit_clicked();
+    let saved = graphs::GraphSettings::load(&conf);
+    assert!(saved.shown && saved.pinned && saved.sensors == ["cpu-temp", "gpu-temp"]);
+    assert!(graphs.leave() && graphs.open.get() && graphs.root.parent().is_none(), "pinned graphs did not stay");
+    panel.connect_graphs(&graphs);
+    graphs.close.emit_clicked();
+    assert!(!graphs.open.get() && sampler.keys().is_empty(), "closed graphs still read the sensors");
+    assert_eq!(graphs::GraphSettings::load(&conf), graphs::GraphSettings { shown: false, pinned: false, ..saved });
+    graphs.show();
+    assert!(!graphs.leave() && !graphs.open.get(), "graphs stayed without a pin");
+    assert!(graphs::GraphSettings::load(&conf).shown, "closing the panel closed the graphs for good");
+    window.destroy();
+    let _ = std::fs::remove_dir_all(scratch);
+}
+
+fn verify_declined_extension(session: &std::rc::Rc<Session>) {
+    session.built.settings.overlay.set_active(true);
+    ask_to_install(session);
+    let dialog = gtk4::Window::list_toplevels().into_iter().filter_map(|window| window.downcast::<gtk4::Window>().ok())
+        .find(|window| window.title().as_deref() == Some("GNOME extension")).expect("install question");
+    dialog.close();
+    assert!(!session.built.settings.overlay.is_active(), "the overlay stayed on without its extension");
+    assert!(!session.built.settings.overlay_status.is_visible());
 }

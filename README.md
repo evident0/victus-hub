@@ -43,6 +43,8 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   own fan instead of both following the higher one.
 - **Full fan speed with an end** — Max can return to Auto once the laptop has
   cooled down, or after 15, 30 or 60 minutes.
+- **Overlay** (in Settings) — Shift + F2 shows power mode, fan mode, temperatures
+  and usage over any app. See [Overlay](#overlay).
 - **Power gain** (in Settings) — up to 15 W more for the CPU and GPU together, as in OMEN
   Gaming Hub. Shown where the firmware reports such a budget.
 - **Battery limit** (in Settings) — stop charging at 50 to 95 % while the laptop is on. Shown
@@ -259,6 +261,54 @@ Save, then apply it and follow the logs:
 sudo systemctl restart victus-hubd
 journalctl -u victus-hubd -f -o cat
 
+## Overlay
+
+Turn on **Overlay** in Settings, then press Shift + F2. Press it again, press
+Escape, or click beside the panel to close it. It is off by default.
+
+**Pinned readout** in the panel keeps small numbers at the edge you choose. It
+stays after the panel is closed and after the next login. Clicks and keys go to
+the app behind it, so press Shift + F2 to change or unpin it. **Customize** has
+the rest:
+
+- **Layout** — a card with a big frame rate, or one slim line. Each has three
+  sizes and as much background as you like.
+- **Show** — FPS, 1% low, frame time with a graph of the last ten seconds, CPU,
+  GPU, clocks, fans, RAM, VRAM, battery, and the time. The CPU clock is that of
+  the fastest core. Only what is shown is read, every two seconds, so the GPU can
+  sleep while none of its numbers are shown.
+
+The frames are those that the focused app gives to the desktop. The **1% low** is
+the rate that 99 % of the frames of the last minute reach, and appears after 500
+frames. On GNOME an X11 game never counts higher than the monitor's refresh rate,
+because GNOME does not see the other frames. KDE tells the time in whole
+milliseconds, so the 1% low of a very fast game can read a little low there. The
+frame numbers are left out on Wayland desktops other than GNOME and KDE.
+
+**Graph sensors** lists the sensors. The ones you check are drawn in one window
+that grows with each graph. Drag its title to move it and its corner to resize
+it. It closes and opens with the panel until you close it with its ✕, and starts
+empty each time. Press **Pin** to keep it on the screen like the readout, with
+the last 500 readings, one per second. Only the checked sensors are read for it,
+but a pinned GPU graph can keep the GPU awake.
+
+- **GNOME** (46 to 51): the overlay is a Shell extension. Settings asks before
+  installing it for your user. Log out and back in once afterwards, because
+  GNOME finds new extensions at login. Victus Hub updates the extension when it
+  starts, and GNOME uses the new version from the next login.
+- **KDE Plasma on Wayland**: needs `gtk4-layer-shell`. Its development package
+  (`gtk4-layer-shell-devel` on Fedora, `gtk4-layer-shell` on Arch) must be there
+  when the installer runs; otherwise the installer skips the overlay. The key can
+  be changed in KDE's shortcut settings.
+- **Other Wayland desktops with wlr-layer-shell**, such as Sway and Hyprland:
+  same package. Bind `victus-hub-overlay` to a key in the desktop's own settings,
+  and start `victus-hub-overlay --readout` at login to bring back what is
+  pinned.
+- **X11** is supported only on GNOME.
+
+To build it from a checkout, use
+`cargo build --release --features victus-hub/layer-shell`.
+
 ## UI regression checks
 
 Run the model/backend tests with `cargo test --workspace`. The GTK regression
@@ -281,13 +331,19 @@ alternate power, fan, lighting, and hardware configurations.
 ## Project Structure
 
 The workspace produces four application binaries: the GTK UI, the per-user
-tray, the root daemon, and `victus-hubctl` for the command line.
+tray, the root daemon, and `victus-hubctl` for the command line. With the
+`layer-shell` feature it also produces `victus-hub-overlay`.
 
 - **`crates/victus-hub/`** — the GTK GUI. The user runs this unprivileged. It
   sends desired state (fan curves, lighting, power policy) to the daemon
   over a Unix socket. Sensor display and the keyboard preview stay in the UI.
   Fonts and icons live in `assets/` and are compiled into the binary. The
   installer also copies `assets/icons/logoV.png`.
+- **`data/gnome-extension/`** — the overlay for GNOME Shell. It is compiled into
+  the UI, which installs it.
+- **`data/kwin/`** — scripts for KDE's compositor: one notes the frames for
+  the readout, and one keeps a fullscreen game above the panels while the overlay is
+  open. They are compiled into `victus-hub-overlay`, which loads them.
 - **`crates/victus-hub-tray/`** — the lightweight per-user tray binary. It
   starts at login, owns the tray D-Bus name, and launches or reveals the GTK
   UI on demand without running as root.

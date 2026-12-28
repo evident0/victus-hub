@@ -3,7 +3,7 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use victus_hw::NvidiaFields;
+use victus_hw::{NvidiaFields, NvidiaWanted};
 
 use crate::system::SysPlatform;
 
@@ -16,7 +16,7 @@ struct Demand {
     fan: bool,
     disabled: bool,
     suspended: bool,
-    display: u8,
+    display: NvidiaWanted,
     expires: Option<Instant>,
     stopped: bool,
     revision: u64,
@@ -48,14 +48,11 @@ impl GpuMonitor {
     }
 
     pub fn display(&self, keys: &[String]) {
-        let mut fields = 0;
-        for key in keys {
-            fields |= match key.as_str() { "gpu-temp" => 1, "gpu-power" => 2, "gpu-usage" => 4, _ => 0 };
-        }
+        let fields = NvidiaWanted::from_keys(keys);
         let mut demand = self.demand.lock().expect("GPU demand");
-        let changed = demand.display != fields || (fields != 0 && demand.expires.is_none_or(|until| until <= Instant::now()));
+        let changed = demand.display != fields || (fields.any() && demand.expires.is_none_or(|until| until <= Instant::now()));
         demand.display = fields;
-        demand.expires = (fields != 0).then(|| Instant::now() + Duration::from_secs(3));
+        demand.expires = fields.any().then(|| Instant::now() + Duration::from_secs(3));
         if changed { demand.revision = demand.revision.wrapping_add(1); self.wake.notify_one(); }
     }
 
@@ -78,9 +75,10 @@ impl GpuMonitor {
         loop {
             let mut demand = self.demand.lock().expect("GPU demand");
             if demand.stopped { break; }
-            if demand.expires.is_some_and(|until| until <= Instant::now()) { demand.display = 0; }
-            let fields = if demand.disabled || demand.suspended { 0 } else { demand.display | u8::from(demand.fan) };
-            if fields == 0 {
+            if demand.expires.is_some_and(|until| until <= Instant::now()) { demand.display = NvidiaWanted::default(); }
+            let fields = if demand.disabled || demand.suspended { NvidiaWanted::default() }
+                else { NvidiaWanted { temperature: demand.display.temperature || demand.fan, ..demand.display } };
+            if !fields.any() {
                 let revision = demand.revision;
                 drop(demand);
                 let released = platform.try_release_gpu();
@@ -98,7 +96,7 @@ impl GpuMonitor {
                 continue;
             }
             drop(demand);
-            let sample = platform.nvidia_fields(fields & 1 != 0, fields & 2 != 0, fields & 4 != 0, false);
+            let sample = platform.nvidia_fields(fields, false);
             *self.sample.lock().expect("GPU sample") = Some((sample, Instant::now()));
             let demand = self.demand.lock().expect("GPU demand");
             if demand.stopped { break; }

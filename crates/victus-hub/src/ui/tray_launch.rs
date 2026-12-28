@@ -9,8 +9,8 @@ use std::process::{Command, Stdio};
 use gtk4::gio;
 use gtk4::glib::variant::ToVariant;
 
-const TRAY_BUS_NAME: &str = "io.github.evident0.VictusHub.Tray";
-const TRAY_FALLBACK_PATH: &str = "/opt/victus-hub-app/current/bin/victus-hub-tray";
+pub(super) const TRAY_BUS_NAME: &str = "io.github.evident0.VictusHub.Tray";
+const INSTALLED_PROGRAMS: &str = "/opt/victus-hub-app/current/bin";
 
 /// Spawns the tray when the session has none. A miss on the session bus
 /// skips the spawn: without a bus the tray cannot register either.
@@ -18,7 +18,7 @@ pub fn ensure_tray() {
     if tray_is_running() {
         return;
     }
-    let Some(path) = tray_path(std::env::current_exe().ok().as_deref()) else {
+    let Some(path) = sibling_program("victus-hub-tray") else {
         return;
     };
     if let Err(error) = spawn_detached(&path) {
@@ -28,7 +28,7 @@ pub fn ensure_tray() {
 
 /// An unreadable answer counts as running: the spawn must only happen when
 /// the tray is confirmed absent, or the UI would race the login autostart.
-fn tray_is_running() -> bool {
+pub(super) fn tray_is_running() -> bool {
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else {
         return true;
     };
@@ -48,20 +48,20 @@ fn tray_is_running() -> bool {
     reply.get::<(bool,)>().is_none_or(|(owned,)| owned)
 }
 
-/// The tray binary next to the running UI binary, or the installed release
-/// fallback when the sibling is missing.
-fn tray_path(exe: Option<&Path>) -> Option<PathBuf> {
-    exe.map(tray_path_for)
-        .into_iter()
-        .chain(std::iter::once(PathBuf::from(TRAY_FALLBACK_PATH)))
-        .find(|path| path.is_file())
+/// Another of our programs, or `None` if it is not installed.
+pub(super) fn sibling_program(name: &str) -> Option<PathBuf> {
+    program_path(std::env::current_exe().ok().as_deref(), name)
 }
 
-/// The tray binary ships beside the UI binary in every release directory
-/// and in every cargo build directory.
-fn tray_path_for(exe: &Path) -> PathBuf {
-    exe.parent()
-        .map_or_else(|| PathBuf::from(TRAY_FALLBACK_PATH), |dir| dir.join("victus-hub-tray"))
+/// The program next to the running UI binary, or the installed release when the
+/// sibling is missing. Every release directory and cargo build directory has
+/// them side by side.
+fn program_path(exe: Option<&Path>, name: &str) -> Option<PathBuf> {
+    exe.and_then(Path::parent)
+        .into_iter()
+        .chain(std::iter::once(Path::new(INSTALLED_PROGRAMS)))
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
 }
 
 fn spawn_detached(path: &Path) -> Result<(), String> {

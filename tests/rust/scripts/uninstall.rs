@@ -180,11 +180,17 @@ fn tray_binary_and_autostart_entry_are_removed() {
     let tray = harness.root.join("opt/victus-hub-app/current/bin/victus-hub-tray");
     fs::create_dir_all(tray.parent().unwrap()).unwrap();
     fs::write(&tray, "").unwrap();
+    let extensions = harness.home.join(".local/share/gnome-shell/extensions");
+    let overlay = extensions.join("victus-hub@evident0.github.io");
+    let other = extensions.join("other@example.com");
+    for extension in [&overlay, &other] { fs::create_dir_all(extension).unwrap(); }
 
     let result = harness.run(&script, &["--app-only"]);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert!(!autostart.exists());
     assert!(!tray.exists());
+    assert!(!overlay.exists());
+    assert!(other.exists());
     let _ = fs::remove_dir_all(&harness.root);
 }
 

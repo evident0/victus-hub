@@ -94,13 +94,15 @@ preflight() {
 	printf '  - %s\n' "${missing[@]}" >&2
 	if command -v apt-get >/dev/null 2>&1; then
 		packages="python3 cargo rustc libsystemd0 libglib2.0-bin libgtk-4-1 libadwaita-1-0 libgtk-4-dev libadwaita-1-dev"
+		# Optional, for the overlay on desktops other than GNOME. Not in Ubuntu 24.04.
+		if apt-cache show libgtk4-layer-shell-dev >/dev/null 2>&1; then packages+=" libgtk4-layer-shell-dev"; fi
 		[ "$app_only" -eq 1 ] || packages+=" git build-essential dkms linux-headers-$kernel mokutil openssl cmake pkg-config libpci-dev xz-utils gzip zstd"
 		printf '\nUbuntu/Mint/Debian package names (install the missing ones):\n  sudo apt install %s\n' "$packages" >&2
 	elif command -v pacman >/dev/null 2>&1; then
-		printf '\nArch package names (install the missing ones):\n  sudo pacman -S --needed python rust systemd glib2 gtk4 libadwaita\n' >&2
+		printf '\nArch package names (install the missing ones):\n  sudo pacman -S --needed python rust systemd glib2 gtk4 libadwaita gtk4-layer-shell\n' >&2
 		[ "$app_only" -eq 1 ] || printf '  sudo pacman -S --needed base-devel git dkms linux-headers mokutil openssl cmake pciutils xz gzip zstd\nUse linux-lts-headers/linux-zen-headers instead if that is your kernel.\n' >&2
 	elif command -v dnf >/dev/null 2>&1; then
-		printf '\nFedora package names (install the missing ones):\n  sudo dnf install python3 cargo rust systemd-libs glib2 gtk4 libadwaita gtk4-devel libadwaita-devel\n' >&2
+		printf '\nFedora package names (install the missing ones):\n  sudo dnf install python3 cargo rust systemd-libs glib2 gtk4 libadwaita gtk4-devel libadwaita-devel gtk4-layer-shell-devel\n' >&2
 		[ "$app_only" -eq 1 ] || printf '  sudo dnf install git gcc gcc-c++ make binutils dkms kernel-devel-%s mokutil openssl cmake pkgconf-pkg-config pciutils-devel xz gzip zstd\n' "$kernel" >&2
 	else
 		printf '\nUse your distribution package manager to install the requirements listed above.\n' >&2

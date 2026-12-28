@@ -14,6 +14,31 @@ pub struct NvidiaFields {
     pub power_source: String,
     pub util_pct: Option<f64>,
     pub util_source: String,
+    pub clock_mhz: Option<f64>,
+    pub memory_used_gb: Option<f64>,
+    pub memory_total_gb: Option<f64>,
+}
+
+/// What to ask the GPU for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NvidiaWanted {
+    pub temperature: bool,
+    pub power: bool,
+    pub utilization: bool,
+    pub clock: bool,
+    pub memory: bool,
+}
+
+impl NvidiaWanted {
+    pub fn from_keys(keys: &[String]) -> Self {
+        let wants = |key: &str| keys.iter().any(|item| item == key);
+        Self {
+            temperature: wants("gpu-temp"), power: wants("gpu-power"), utilization: wants("gpu-usage"),
+            clock: wants("gpu-clock"), memory: wants("gpu-memory"),
+        }
+    }
+
+    pub fn any(self) -> bool { self != Self::default() }
 }
 
 impl Default for NvidiaFields {
@@ -26,6 +51,9 @@ impl Default for NvidiaFields {
             power_source: String::new(),
             util_pct: None,
             util_source: String::new(),
+            clock_mhz: None,
+            memory_used_gb: None,
+            memory_total_gb: None,
         }
     }
 }
@@ -240,6 +268,39 @@ impl Nvml {
                 return None;
             }
             Some(f64::from(rates.gpu))
+        }
+    }
+
+    pub fn clock_mhz(&self) -> Option<f64> {
+        const GRAPHICS: i32 = 0;
+        let handle = self.device()?;
+        unsafe {
+            let get_clock: libloading::Symbol<unsafe extern "C" fn(*mut std::ffi::c_void, i32, *mut u32) -> i32> =
+                self.library.get(b"nvmlDeviceGetClockInfo").ok()?;
+            let mut mhz = 0_u32;
+            (get_clock(handle, GRAPHICS, &mut mhz) == 0).then(|| f64::from(mhz))
+        }
+    }
+
+    /// Used and total memory in GB, without what the driver keeps for itself.
+    pub fn memory_gb(&self) -> Option<(f64, f64)> {
+        const GB: f64 = 1_073_741_824.0;
+        #[repr(C)]
+        struct Memory {
+            version: u32,
+            total: u64,
+            reserved: u64,
+            free: u64,
+            used: u64,
+        }
+        let handle = self.device()?;
+        unsafe {
+            let get_memory: libloading::Symbol<unsafe extern "C" fn(*mut std::ffi::c_void, *mut Memory) -> i32> =
+                self.library.get(b"nvmlDeviceGetMemoryInfo_v2").ok()?;
+            // NVML's versions are the size of the struct and a number.
+            let version = std::mem::size_of::<Memory>() as u32 | (2 << 24);
+            let mut memory = Memory { version, total: 0, reserved: 0, free: 0, used: 0 };
+            (get_memory(handle, &mut memory) == 0 && memory.total > 0).then(|| (memory.used as f64 / GB, memory.total as f64 / GB))
         }
     }
 }
