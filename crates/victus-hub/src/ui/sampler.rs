@@ -1,6 +1,5 @@
-//! One reader of the sensors for all parts of the overlay. The daemon works
-//! out the CPU usage since the last request, and lets go of the GPU after a
-//! request without it, so separate requests would disturb each other.
+//! One reader of the sensors for all parts of the overlay, so that they show
+//! the same values and the daemon is asked once a second.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;

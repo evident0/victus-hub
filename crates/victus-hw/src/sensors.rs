@@ -1,9 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use victus_core::{CpuPowerSample, ExtraSensor, SensorReading, SensorSnapshot, GPU_QUERY_KEYS};
 
 use crate::nvidia::{amd_or_nouveau_temp_c, nvidia_hwmon_temp_c, runtime_suspended, NvidiaFields};
+use crate::rapl::{LONGEST, SHORTEST};
 use crate::sysfs::{find_hwmon, hwmon_dirs, read_int, read_text};
 
 const CPU_NAMES: &[&str] = &["coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz"];
@@ -23,7 +25,8 @@ struct CpuTicks {
 
 #[derive(Debug, Default)]
 pub struct SensorSampler {
-    previous_ticks: Option<CpuTicks>,
+    previous_ticks: Option<(CpuTicks, Instant)>,
+    last_usage: Option<f64>,
 }
 
 impl SensorSampler {
@@ -51,7 +54,7 @@ impl SensorSampler {
             snap.cpu_temp_c = temp;
         }
         if wanted("cpu-usage") {
-            match self.cpu_usage(proc_stat) {
+            match self.cpu_usage(proc_stat, Instant::now()) {
                 Some(pct) => {
                     snap.cpu_usage_pct = Some(pct);
                     snap.cpu_usage = SensorReading::with_source(format!("{pct:.1} %"), "proc/stat");
@@ -101,7 +104,7 @@ impl SensorSampler {
             }
         }
         if wanted("cpu-clock") {
-            snap.cpu_clock_mhz = read_frequencies(cpu_root).iter().map(|sensor| sensor.numeric_value).reduce(f64::max);
+            snap.cpu_clock_mhz = cpus(cpu_root).iter().filter_map(|(_, cpu)| current_mhz(cpu)).map(|(mhz, _)| mhz).reduce(f64::max);
         }
         if wanted("cpu-frequency") {
             snap.extra_sensors.extend(read_frequencies(cpu_root));
@@ -115,20 +118,27 @@ impl SensorSampler {
         snap
     }
 
-    fn cpu_usage(&mut self, proc_stat: &Path) -> Option<f64> {
+    fn cpu_usage(&mut self, proc_stat: &Path, now: Instant) -> Option<f64> {
+        let age = self.previous_ticks.map(|(_, at)| now.saturating_duration_since(at));
+        if age.is_some_and(|age| age < SHORTEST) { return self.last_usage; }
         let current = parse_proc_stat(proc_stat)?;
-        let previous = self.previous_ticks.replace(current)?;
-        let prev_idle = previous.idle + previous.iowait;
-        let idle = current.idle + current.iowait;
-        let prev_total = previous.user + previous.nice + previous.system + prev_idle + previous.irq + previous.softirq + previous.steal;
-        let total = current.user + current.nice + current.system + idle + current.irq + current.softirq + current.steal;
-        let total_delta = total.saturating_sub(prev_total);
-        if total_delta == 0 {
-            return None;
-        }
-        let idle_delta = idle.saturating_sub(prev_idle);
-        Some(100.0 * (1.0 - idle_delta as f64 / total_delta as f64))
+        let previous = self.previous_ticks.replace((current, now)).filter(|_| age.is_some_and(|age| age <= LONGEST));
+        self.last_usage = previous.and_then(|(previous, _)| usage_between(previous, current));
+        self.last_usage
     }
+}
+
+fn usage_between(previous: CpuTicks, current: CpuTicks) -> Option<f64> {
+    let prev_idle = previous.idle + previous.iowait;
+    let idle = current.idle + current.iowait;
+    let prev_total = previous.user + previous.nice + previous.system + prev_idle + previous.irq + previous.softirq + previous.steal;
+    let total = current.user + current.nice + current.system + idle + current.irq + current.softirq + current.steal;
+    let total_delta = total.saturating_sub(prev_total);
+    if total_delta == 0 {
+        return None;
+    }
+    let idle_delta = idle.saturating_sub(prev_idle);
+    Some(100.0 * (1.0 - idle_delta as f64 / total_delta as f64))
 }
 
 pub fn cpu_temp_c(hwmon_class: &Path) -> Option<f64> {
@@ -234,7 +244,7 @@ fn read_ram(meminfo: &Path) -> Option<(SensorReading, Option<f64>, Option<f64>, 
     Some((SensorReading::with_source(format!("{used_gb:.1} GB"), "proc/meminfo"), pct, Some(used_gb), Some(total_gb)))
 }
 
-fn read_frequencies(cpu_root: &Path) -> Vec<ExtraSensor> {
+fn cpus(cpu_root: &Path) -> Vec<(i32, PathBuf)> {
     let mut cpus = Vec::new();
     if let Ok(entries) = fs::read_dir(cpu_root) {
         for entry in entries.flatten() {
@@ -248,18 +258,22 @@ fn read_frequencies(cpu_root: &Path) -> Vec<ExtraSensor> {
         }
     }
     cpus.sort_by_key(|(index, _)| *index);
+    cpus
+}
+
+/// The clock of one CPU, and the file it is from.
+fn current_mhz(cpu: &Path) -> Option<(f64, PathBuf)> {
+    ["cpufreq/scaling_cur_freq", "cpufreq/cpuinfo_cur_freq"].into_iter().find_map(|name| {
+        let source = cpu.join(name);
+        read_int(&source).filter(|value| *value > 0).map(|value| (value as f64 / 1000.0, source))
+    })
+}
+
+fn read_frequencies(cpu_root: &Path) -> Vec<ExtraSensor> {
     let mut sensors = Vec::new();
-    for (index, cpu) in cpus {
-        let freq_dir = cpu.join("cpufreq");
-        let mut source = freq_dir.join("scaling_cur_freq");
-        let mut value = read_int(&source).filter(|value| *value > 0);
-        if value.is_none() {
-            source = freq_dir.join("cpuinfo_cur_freq");
-            value = read_int(&source).filter(|value| *value > 0);
-        }
-        let Some(value) = value else { continue };
-        let mhz = value as f64 / 1000.0;
-        let maximum = read_int(&freq_dir.join("cpuinfo_max_freq")).map(|value| value as f64 / 1000.0).unwrap_or(0.0);
+    for (index, cpu) in cpus(cpu_root) {
+        let Some((mhz, source)) = current_mhz(&cpu) else { continue };
+        let maximum = read_int(&cpu.join("cpufreq/cpuinfo_max_freq")).map(|value| value as f64 / 1000.0).unwrap_or(0.0);
         sensors.push(ExtraSensor {
             key: format!("cpu-frequency-{index}"),
             group: "CPU".into(),

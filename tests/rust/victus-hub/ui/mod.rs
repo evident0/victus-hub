@@ -281,7 +281,7 @@ fn verify_page_parity(session: &Session) {
     session.built.power.stapm.value.update();
     assert_eq!(paint::round_i32(session.built.power.stapm.scale.value()), 42, "numeric suffix prevents editing");
     snapshot_ui(session, "power-enabled");
-    session.model.borrow_mut().select_fan_mode(FanMode::Custom);
+    { let mut model = session.model.borrow_mut(); model.state.fan = model.state.fan.with_mode(FanMode::Custom); }
     refresh_view(session);
     show_page(session, 2);
     snapshot_ui(session, "fans-custom");
@@ -439,13 +439,13 @@ fn fan_mode_explanation_uses_one_line() {
     );
     show_page(&session, 2);
     for mode in [FanMode::Auto, FanMode::Smart, FanMode::Max] {
-        session.model.borrow_mut().select_fan_mode(mode);
+        { let mut model = session.model.borrow_mut(); model.state.fan = model.state.fan.with_mode(mode); }
         refresh_view(&session);
         settle_ui();
         let layout = session.built.fans.info.layout();
         let lines = layout.line_count();
         assert_eq!(lines, 1, "{mode:?} explanation is {}px wide", session.built.fans.info.width());
-        snapshot_ui(&session, &format!("fans-{}", super::labels::fan_mode_key(mode)));
+        snapshot_ui(&session, &format!("fans-{}", mode.key()));
     }
     quit(&session);
 }

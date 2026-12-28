@@ -42,10 +42,10 @@ fn frames_use_zone_colors_and_speed() {
         zone_colors: vec!["#ff0000".to_owned(), "#00ff00".to_owned(), "#0000ff".to_owned(), "#ffffff".to_owned()],
         ..LightingSettings::default()
     };
-    let frames = lighting_frames(&settings, 4, 0.0);
+    let frames = key_frames(&settings, 4, 0.0, &[]);
     assert_eq!(frames[1], RgbColor::new(0, 255, 0));
     let off = LightingSettings { enabled: false, effect: "breathing".to_owned(), ..LightingSettings::default() };
-    assert!(lighting_frames(&off, 4, 1.0).iter().all(|color| *color == RgbColor::new(0, 0, 0)));
+    assert!(key_frames(&off, 4, 1.0, &[]).iter().all(|color| *color == RgbColor::new(0, 0, 0)));
     assert!((step_increment(50, 0.050) - 0.125).abs() < 1e-12);
     assert_eq!(zone_for_key("W", 10.0, 15.0), 3);
     assert_eq!(zone_for_key("p", 1.0, 15.0), 2);
@@ -72,17 +72,18 @@ fn four_zone_effects_breathing_and_steps_match_python() {
         zone_colors: vec!["#c80000".to_owned(), "#00c800".to_owned(), "#0000c8".to_owned(), "#c8c800".to_owned()],
         ..LightingSettings::default()
     };
-    let frames = lighting_frames(&breathing, 4, 0.0);
+    let frames = key_frames(&breathing, 4, 0.0, &[]);
     assert_eq!(frames[0], RgbColor::new(100, 0, 0));
     assert_eq!(frames[1], RgbColor::new(0, 100, 0));
 
-    let static_frames = lighting_frames(
+    let static_frames = key_frames(
         &LightingSettings {
             zone_colors: vec!["#ff0000".to_owned(), "#00ff00".to_owned(), "#0000ff".to_owned(), "#ffffff".to_owned()],
             ..LightingSettings::default()
         },
         4,
         0.0,
+        &[],
     );
     assert_eq!(
         static_frames,

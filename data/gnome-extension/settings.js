@@ -1,9 +1,12 @@
 // The settings of the pinned readout and of the graphs, and what the readout
 // says. victus-hub-overlay has the same in readout.rs and graphs.rs.
 
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {SENSORS} from './sensors.js';
+
+Gio._promisify(Gio.File.prototype, 'replace_contents_bytes_async', 'replace_contents_finish');
 
 export const CORNERS = [
     ['top-left', '↖', 'Top left'],
@@ -42,8 +45,19 @@ function path() {
     return GLib.build_filenamev([GLib.get_user_config_dir(), 'victus-hub', 'overlay.conf']);
 }
 
+/** What is in the file, so that the desktop reads it only once. */
+let file = null;
+let written = Promise.resolve();
+
+/** Read the file again the next time, as another program may have changed it. */
+export function forget() {
+    file = null;
+}
+
 function open() {
-    const file = new GLib.KeyFile();
+    if (file)
+        return file;
+    file = new GLib.KeyFile();
     try {
         file.load_from_file(path(), GLib.KeyFileFlags.NONE);
     } catch {
@@ -52,9 +66,15 @@ function open() {
     return file;
 }
 
-function write(file) {
-    GLib.mkdir_with_parents(GLib.path_get_dirname(path()), 0o700);
-    file.save_to_file(path());
+/** Without making the desktop wait for a busy disk. Later changes come later. */
+function write() {
+    const [text] = file.to_data();
+    const target = Gio.File.new_for_path(path());
+    written = written.catch(() => {}).then(() => {
+        GLib.mkdir_with_parents(GLib.path_get_dirname(path()), 0o700);
+        return target.replace_contents_bytes_async(new GLib.Bytes(new TextEncoder().encode(text)), null, false, Gio.FileCreateFlags.NONE, null);
+    });
+    return written;
 }
 
 function read(get, valid, fallback) {
@@ -81,6 +101,7 @@ export function load() {
     };
 }
 
+/** Resolves once it is on the disk. */
 export function save({pinned, corner, background, layout, size, show}) {
     const file = open();
     file.set_boolean(READOUT, 'pinned', pinned);
@@ -89,7 +110,7 @@ export function save({pinned, corner, background, layout, size, show}) {
     file.set_string(READOUT, 'layout', layout);
     file.set_string(READOUT, 'size', size);
     file.set_string(READOUT, 'show', show.join(','));
-    write(file);
+    return write();
 }
 
 /**
@@ -119,7 +140,7 @@ export function saveGraphs({sensors, shown, pinned, x, y, width, height}) {
     file.set_boolean(GRAPHS, 'pinned', pinned);
     for (const [key, value] of Object.entries({x, y, width, height}))
         file.set_integer(GRAPHS, key, Math.round(value));
-    write(file);
+    return write();
 }
 
 /** Whether anything needs the frames of the focused window. */

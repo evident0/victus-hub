@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -9,32 +9,23 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use nix::poll::{poll, PollFd, PollFlags};
 
+use nix::poll::{poll, PollFd, PollFlags};
 use victus_core::{HubError, HubResult};
 
 use crate::auth::Peer;
-use crate::dispatch::{dispatch, dispatch_with_workers};
+use crate::dispatch::dispatch_with_workers;
 use crate::platform::Platform;
 use crate::runtime::Runtime;
 
 const MAX_CLIENTS: usize = 32;
 const MAX_REQUEST: usize = 64 * 1024;
 
-pub fn serve<P, F>(path: &Path, runtime: Arc<Mutex<Runtime<P>>>, auth: F, stop: Arc<AtomicBool>) -> HubResult<()>
-where
-    P: Platform + 'static,
-    F: Fn(u32, i32) -> Peer + Send + Sync + 'static,
-{
-    serve_inner(path, runtime, None, auth, stop)
-}
-
-pub fn serve_with_workers<P, F>(path: &Path, runtime: Arc<Mutex<Runtime<P>>>, sampler: Arc<Mutex<P>>, commands: Arc<Mutex<P>>, auth: F, stop: Arc<AtomicBool>) -> HubResult<()>
-where P: Platform + 'static, F: Fn(u32, i32) -> Peer + Send + Sync + 'static {
-    serve_inner(path, runtime, Some((sampler, commands)), auth, stop)
-}
-
-fn serve_inner<P, F>(path: &Path, runtime: Arc<Mutex<Runtime<P>>>, workers: Option<(Arc<Mutex<P>>, Arc<Mutex<P>>)>, auth: F, stop: Arc<AtomicBool>) -> HubResult<()>
+/// Answer requests on `path` until `stop` is set. Slow reads and writes use
+/// `sampler` and `commands`, so that they don't hold up the runtime's fan control.
+pub fn serve<P, F>(
+    path: &Path, runtime: Arc<Mutex<Runtime<P>>>, sampler: Arc<Mutex<P>>, commands: Arc<Mutex<P>>, auth: F, stop: Arc<AtomicBool>,
+) -> HubResult<()>
 where P: Platform + 'static, F: Fn(u32, i32) -> Peer + Send + Sync + 'static {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| HubError::new(format!("socket directory: {error}")))?;
@@ -75,15 +66,15 @@ where P: Platform + 'static, F: Fn(u32, i32) -> Peer + Send + Sync + 'static {
                 let stop = Arc::clone(&stop);
                 let subscribers = Arc::clone(&subscribers);
                 let clients = Arc::clone(&clients);
-                let workers = workers.clone();
+                let sampler = Arc::clone(&sampler);
+                let commands = Arc::clone(&commands);
                 thread::spawn(move || {
-                    let _ = handle_client(stream, &runtime, workers.as_ref(), auth.as_ref(), &subscribers, &stop);
+                    let _ = handle_client(stream, &runtime, &sampler, &commands, auth.as_ref(), &subscribers, &stop);
                     clients.fetch_sub(1, Ordering::Relaxed);
                 });
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                continue;
-            }
+            // The client went away, or a signal came.
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted | ErrorKind::ConnectionAborted) => {}
             Err(error) => return Err(HubError::new(format!("accept: {error}"))),
         }
     }
@@ -94,7 +85,8 @@ where P: Platform + 'static, F: Fn(u32, i32) -> Peer + Send + Sync + 'static {
 fn handle_client<P: Platform>(
     mut stream: UnixStream,
     runtime: &Arc<Mutex<Runtime<P>>>,
-    workers: Option<&(Arc<Mutex<P>>, Arc<Mutex<P>>)>,
+    sampler: &Arc<Mutex<P>>,
+    commands: &Arc<Mutex<P>>,
     auth: &dyn Fn(u32, i32) -> Peer,
     subscribers: &Arc<Mutex<Vec<Arc<SyncSender<String>>>>>,
     stop: &AtomicBool,
@@ -121,14 +113,7 @@ fn handle_client<P: Platform>(
         })?;
         return Ok(());
     }
-    let response = if let Some((sampler, commands)) = workers {
-        dispatch_with_workers(runtime, sampler, commands, &peer, &line)
-    } else {
-        let mut guard = runtime.lock().expect("runtime lock");
-        dispatch(&mut guard, &peer, &line)
-    };
-    write_line(&stream, &response)?;
-    Ok(())
+    write_line(&stream, &dispatch_with_workers(runtime, sampler, commands, &peer, &line))
 }
 
 fn stream_events(mut stream: UnixStream, subscribers: &Arc<Mutex<Vec<Arc<SyncSender<String>>>>>, stop: &AtomicBool, peer: &Peer, auth: &dyn Fn(u32, i32) -> Peer, snapshot: impl FnOnce() -> Option<String>) -> HubResult<()> {
@@ -164,9 +149,9 @@ fn stream_events(mut stream: UnixStream, subscribers: &Arc<Mutex<Vec<Arc<SyncSen
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let mut byte = [0_u8; 1];
                 match stream.read(&mut byte) {
-                    Ok(0) | Ok(_) => break,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Err(_) => break,
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                    // Closed, or it said something it should not.
+                    _ => break,
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -196,7 +181,7 @@ fn read_line(stream: &mut UnixStream) -> HubResult<Option<String>> {
                     break;
                 }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.kind() == std::io::ErrorKind::TimedOut => {
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 return Err(HubError::new("request timed out"));
             }
             Err(error) => return Err(HubError::new(format!("request read: {error}"))),

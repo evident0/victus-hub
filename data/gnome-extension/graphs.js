@@ -1,7 +1,9 @@
 // The window with sensor graphs. It belongs to the overlay, and stays on the
 // screen after the overlay closes if it is pinned.
 
+import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -13,6 +15,8 @@ import {addAbove, checkBox, column, label, removeAbove, sideBox} from './widgets
 const SAMPLES = 500;
 const LEAST_WIDTH = 260;
 const LEAST_HEIGHT = 40;
+/** Between two graphs, in milliseconds. At least one picture of a 60 Hz monitor. */
+const APART = 17;
 
 const scale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 const clamp = (value, least, most) => Math.max(least, Math.min(value, Math.max(least, most)));
@@ -38,9 +42,15 @@ function drawChart(cr, width, height, samples, max, color, unit, hover) {
     const known = [...samples.keys()].filter(index => samples[index] !== null);
     if (known.length < 2)
         return;
+    // All lines are level or upright, so they are sharp without smoothing, and
+    // are drawn in less than half the time.
+    cr.setAntialias(Cairo.Antialias.NONE);
     const steps = () => {
         cr.moveTo(xFor(known[0]), yFor(samples[known[0]]));
         for (let i = 1; i < known.length; i++) {
+            // A flat part is one line.
+            if (samples[known[i]] === samples[known[i - 1]] && i < known.length - 1)
+                continue;
             cr.lineTo(xFor(known[i]), yFor(samples[known[i - 1]]));
             cr.lineTo(xFor(known[i]), yFor(samples[known[i]]));
         }
@@ -56,6 +66,7 @@ function drawChart(cr, width, height, samples, max, color, unit, hover) {
     cr.setLineWidth(2);
     cr.stroke();
 
+    cr.setAntialias(Cairo.Antialias.DEFAULT);
     const at = hover === null ? undefined : known.findLast(index => index <= hover);
     if (at === undefined || hover > known.at(-1))
         return;
@@ -84,6 +95,8 @@ class Graph {
         this._samples = new Array(SAMPLES).fill(null);
         this._max = sensor.max;
         this._hover = null;
+        // The finished picture, or null when something in it changed.
+        this._picture = null;
         this.actor = column({style_class: 'victus-hub-graph'});
         const head = new St.BoxLayout({style_class: 'victus-hub-graph-head'});
         head.add_child(label(sensor.name, 'victus-hub-graph-name'));
@@ -93,14 +106,7 @@ class Graph {
 
         const body = new St.BoxLayout();
         this._area = new St.DrawingArea({x_expand: true, height});
-        this._area.connect('repaint', area => {
-            const cr = area.get_context();
-            const [width, areaHeight] = area.get_surface_size();
-            const factor = scale();
-            cr.scale(factor, factor);
-            drawChart(cr, width / factor, areaHeight / factor, this._samples, this._max, sensor.color, sensor.unit, this._hover);
-            cr.$dispose();
-        });
+        this._area.connect('repaint', () => this._draw());
         this._area.connect('motion-event', (area, event) => {
             const [, x] = area.transform_stage_point(...event.get_coords());
             this._setHover(clamp(Math.round(x / area.width * (SAMPLES - 1)), 0, SAMPLES - 1));
@@ -119,6 +125,33 @@ class Graph {
         this.actor.add_child(body);
     }
 
+    /** GNOME also asks for this when only the style around it changed. */
+    _draw() {
+        const cr = this._area.get_context();
+        const [width, height] = this._area.get_surface_size();
+        if (this._picture?.getWidth() !== width || this._picture?.getHeight() !== height)
+            this._picture = this._paint(width, height);
+        cr.setSourceSurface(this._picture, 0, 0);
+        cr.paint();
+        cr.$dispose();
+    }
+
+    _paint(width, height) {
+        const picture = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height);
+        const cr = new Cairo.Context(picture);
+        const factor = scale();
+        cr.scale(factor, factor);
+        const {color, unit} = this.sensor;
+        drawChart(cr, width / factor, height / factor, this._samples, this._max, color, unit, this._hover);
+        cr.$dispose();
+        return picture;
+    }
+
+    _changed() {
+        this._picture = null;
+        this._area.queue_repaint();
+    }
+
     setHeight(height) {
         this._area.height = height;
     }
@@ -132,18 +165,21 @@ class Graph {
         if (this._hover === index)
             return;
         this._hover = index;
-        this._area.queue_repaint();
+        this._changed();
     }
 
     push(sensors) {
+        this._samples.shift();
+        this._samples.push(sensors ? this.sensor.value(sensors) : null);
+    }
+
+    show(sensors) {
         if (this.sensor.key === 'ram-usage' && sensors?.ram_total_gb && this._max !== sensors.ram_total_gb) {
             this._max = sensors.ram_total_gb;
             this._most.text = `${Math.round(this._max)}`;
         }
-        this._samples.shift();
-        this._samples.push(sensors ? this.sensor.value(sensors) : null);
         this._value.text = sensors ? this.sensor.text(sensors) : '—';
-        this._area.queue_repaint();
+        this._changed();
     }
 }
 
@@ -191,6 +227,7 @@ export class Graphs {
         this._window = null;
         this._above = null;
         this._layer = null;
+        this._drawId = 0;
         this._monitor = Main.layoutManager.primaryMonitor;
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._monitorsChanged());
         if (this._settings.pinned) {
@@ -219,8 +256,9 @@ export class Graphs {
             return;
         }
         this._hideAbove();
-        layer.add_child(this._window);
+        // Before it is shown, as GNOME would style it a second time.
         this._setInteractive(true);
+        layer.add_child(this._window);
         this._fit();
     }
 
@@ -229,17 +267,21 @@ export class Graphs {
      * Both come back together.
      */
     leave() {
-        const window = this._window;
-        if (window)
-            this._layer.remove_child(window);
+        const stay = this._window && this._settings.pinned;
+        const title = this._window ? this._title.height : 0;
+        if (this._window)
+            this._layer.remove_child(this._window);
         this._layer = null;
         this._changed = null;
-        if (!Main.layoutManager.monitors.includes(this._monitor))
-            this._monitor = Main.layoutManager.primaryMonitor;
-        if (window && this._settings.pinned)
-            this._showAbove();
-        else
+        if (!stay) {
             this._close();
+        } else if (Main.layoutManager.monitors.includes(this._monitor)) {
+            this._setInteractive(false);
+            this._addAbove(title);
+        } else {
+            this._monitor = Main.layoutManager.primaryMonitor;
+            this._showAbove();
+        }
     }
 
     open() {
@@ -355,10 +397,37 @@ export class Graphs {
             this._graphs.set(key, graph);
             this._rows.insert_child_at_index(graph.actor, index);
         });
-        this._sampler.set(this, this.chosen, 1, sensors => {
-            for (const graph of this._graphs.values())
-                graph.push(sensors);
-        });
+        this._sampler.set(this, this.chosen, 1, sensors => this._push(sensors));
+    }
+
+    /**
+     * Draws one graph at a time. The desktop, and a game in it, would have to
+     * wait for all of them together.
+     */
+    _push(sensors) {
+        this._stopDrawing();
+        for (const graph of this._graphs.values())
+            graph.push(sensors);
+        const left = [...this._graphs.keys()];
+        const draw = () => {
+            // It can have been closed since.
+            this._graphs.get(left.shift())?.show(sensors);
+            return left.length > 0;
+        };
+        if (draw()) {
+            this._drawId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, APART, () => {
+                if (draw())
+                    return GLib.SOURCE_CONTINUE;
+                this._drawId = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
+
+    _stopDrawing() {
+        if (this._drawId)
+            GLib.source_remove(this._drawId);
+        this._drawId = 0;
     }
 
     _setInteractive(on) {
@@ -394,15 +463,20 @@ export class Graphs {
     _showAbove() {
         if (!this._window || !this._monitor)
             return;
-        const {x, y, width, height} = this._monitor;
-        this._above = new St.Widget({x, y, width, height});
-        addAbove(this._above);
-        this._above.add_child(this._window);
+        this._addAbove(0);
         this._fit();
-        // The graphs stay where they are when the title goes.
         const title = this._title.get_preferred_height(-1)[1];
         this._setInteractive(false);
         this._window.translation_y = title;
+    }
+
+    /** The graphs stay where they are when the title above them goes. */
+    _addAbove(title) {
+        const {x, y, width, height} = this._monitor;
+        this._above = new St.Widget({x, y, width, height});
+        addAbove(this._above);
+        this._window.translation_y = title;
+        this._above.add_child(this._window);
     }
 
     _hideAbove() {
@@ -432,18 +506,14 @@ export class Graphs {
             return;
         this._hideAbove();
         this._sampler.delete(this);
+        this._stopDrawing();
         this._window.destroy();
         this._window = null;
         this._graphs.clear();
     }
 
     _save() {
-        try {
-            Settings.saveGraphs(this._settings);
-            this._changed?.('');
-        } catch (error) {
-            this._changed?.(error.message);
-        }
+        Settings.saveGraphs(this._settings).then(() => this._changed?.(''), error => this._changed?.(error.message));
     }
 }
 

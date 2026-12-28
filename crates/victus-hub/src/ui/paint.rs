@@ -48,12 +48,12 @@ pub fn sidebar(cr: &Context, width: f64, height: f64, keyboard: bool, update: bo
 }
 
 pub fn sidebar_with_pill(cr: &Context, width: f64, height: f64, keyboard: bool, update: bool, selected: usize, hover: Option<usize>, pill_y: Option<f64>) {
-    let _ = cr.set_source_rgb(15.0 / 255.0, 15.0 / 255.0, 15.0 / 255.0);
-    let _ = cr.rectangle(0.0, 0.0, width, height);
+    cr.set_source_rgb(15.0 / 255.0, 15.0 / 255.0, 15.0 / 255.0);
+    cr.rectangle(0.0, 0.0, width, height);
     let _ = cr.fill();
     let buttons = nav_buttons(keyboard, update, height);
     if let Some(button) = buttons.iter().find(|button| button.page == selected) {
-        let _ = cr.set_source_rgb(32.0 / 255.0, 32.0 / 255.0, 32.0 / 255.0);
+        cr.set_source_rgb(32.0 / 255.0, 32.0 / 255.0, 32.0 / 255.0);
         rounded(cr, button.x, pill_y.unwrap_or(button.y), BUTTON, BUTTON, 12.0);
         let _ = cr.fill();
     }
@@ -68,16 +68,16 @@ pub fn sidebar_with_pill(cr: &Context, width: f64, height: f64, keyboard: bool, 
             "#848484"
         };
         let _ = cr.save();
-        let _ = cr.translate(button.x + (BUTTON - 18.0) / 2.0, button.y + (BUTTON - 18.0) / 2.0);
-        let _ = cr.scale(18.0 / 24.0, 18.0 / 24.0);
+        cr.translate(button.x + (BUTTON - 18.0) / 2.0, button.y + (BUTTON - 18.0) / 2.0);
+        cr.scale(18.0 / 24.0, 18.0 / 24.0);
         source_hex(cr, color);
         icon(cr, button.page);
         let _ = cr.restore();
     }
-    let _ = cr.set_source_rgb(39.0 / 255.0, 39.0 / 255.0, 39.0 / 255.0);
-    let _ = cr.move_to(width - 0.5, 0.0);
-    let _ = cr.line_to(width - 0.5, height);
-    let _ = cr.set_line_width(1.0);
+    cr.set_source_rgb(39.0 / 255.0, 39.0 / 255.0, 39.0 / 255.0);
+    cr.move_to(width - 0.5, 0.0);
+    cr.line_to(width - 0.5, height);
+    cr.set_line_width(1.0);
     let _ = cr.stroke();
 }
 
@@ -85,21 +85,21 @@ fn icon(cr: &Context, page: usize) {
     // 24-unit sidebar icons.
     match page {
         0 => {
-            let _ = cr.new_sub_path();
-            let _ = cr.arc(12.0, 12.0, 8.5, 0.0, std::f64::consts::TAU);
+            cr.new_sub_path();
+            cr.arc(12.0, 12.0, 8.5, 0.0, std::f64::consts::TAU);
             stroke_only(cr, 1.6);
-            let _ = cr.new_sub_path();
-            let _ = cr.arc(12.0, 12.0, 3.4, 0.0, std::f64::consts::TAU);
+            cr.new_sub_path();
+            cr.arc(12.0, 12.0, 3.4, 0.0, std::f64::consts::TAU);
             let _ = cr.fill();
         }
         1 => {
-            let _ = cr.move_to(13.0, 2.0);
-            let _ = cr.line_to(4.0, 14.0);
-            let _ = cr.line_to(11.0, 14.0);
-            let _ = cr.line_to(10.0, 22.0);
-            let _ = cr.line_to(20.0, 9.0);
-            let _ = cr.line_to(13.0, 9.0);
-            let _ = cr.close_path();
+            cr.move_to(13.0, 2.0);
+            cr.line_to(4.0, 14.0);
+            cr.line_to(11.0, 14.0);
+            cr.line_to(10.0, 22.0);
+            cr.line_to(20.0, 9.0);
+            cr.line_to(13.0, 9.0);
+            cr.close_path();
             let _ = cr.fill();
         }
         2 => {
@@ -111,37 +111,37 @@ fn icon(cr: &Context, page: usize) {
             rounded(cr, 2.5, 5.5, 19.0, 13.0, 2.0);
             for y in [9.5, 12.5] {
                 for x in [6.0, 9.8, 13.6, 17.4] {
-                    let _ = cr.move_to(x, y);
-                    let _ = cr.line_to(x + 0.4, y);
+                    cr.move_to(x, y);
+                    cr.line_to(x + 0.4, y);
                 }
             }
-            let _ = cr.move_to(7.5, 15.5);
-            let _ = cr.line_to(16.5, 15.5);
+            cr.move_to(7.5, 15.5);
+            cr.line_to(16.5, 15.5);
             stroke_only(cr, 1.6);
         }
         4 => {
-            let _ = cr.move_to(10.0, 14.2);
-            let _ = cr.line_to(10.0, 5.0);
-            let _ = cr.arc(12.0, 5.0, 2.0, std::f64::consts::PI, std::f64::consts::TAU);
-            let _ = cr.line_to(14.0, 14.2);
+            cr.move_to(10.0, 14.2);
+            cr.line_to(10.0, 5.0);
+            cr.arc(12.0, 5.0, 2.0, std::f64::consts::PI, std::f64::consts::TAU);
+            cr.line_to(14.0, 14.2);
             // SVG A4 4 0 1 1 10 14.2: the long arc around the bulb.
-            let _ = cr.arc(12.0, 14.2 + 12.0_f64.sqrt(), 4.0, -std::f64::consts::PI / 3.0, 4.0 * std::f64::consts::PI / 3.0);
-            let _ = cr.close_path();
-            let _ = cr.move_to(12.0, 8.0);
-            let _ = cr.line_to(12.0, 17.0);
+            cr.arc(12.0, 14.2 + 12.0_f64.sqrt(), 4.0, -std::f64::consts::PI / 3.0, 4.0 * std::f64::consts::PI / 3.0);
+            cr.close_path();
+            cr.move_to(12.0, 8.0);
+            cr.line_to(12.0, 17.0);
             stroke_only(cr, 1.6);
-            let _ = cr.new_sub_path();
-            let _ = cr.arc(12.0, 17.7, 2.2, 0.0, std::f64::consts::TAU);
+            cr.new_sub_path();
+            cr.arc(12.0, 17.7, 2.2, 0.0, std::f64::consts::TAU);
             let _ = cr.fill();
         }
         NAV_UPDATE => {
-            let _ = cr.move_to(12.0, 3.0);
-            let _ = cr.line_to(12.0, 15.5);
-            let _ = cr.move_to(6.5, 10.0);
-            let _ = cr.line_to(12.0, 15.5);
-            let _ = cr.line_to(17.5, 10.0);
-            let _ = cr.move_to(4.5, 20.5);
-            let _ = cr.line_to(19.5, 20.5);
+            cr.move_to(12.0, 3.0);
+            cr.line_to(12.0, 15.5);
+            cr.move_to(6.5, 10.0);
+            cr.line_to(12.0, 15.5);
+            cr.line_to(17.5, 10.0);
+            cr.move_to(4.5, 20.5);
+            cr.line_to(19.5, 20.5);
             stroke_only(cr, 2.0);
         }
         _ => gear(cr),
@@ -149,9 +149,9 @@ fn icon(cr: &Context, page: usize) {
 }
 
 fn wave(cr: &Context, y: f64) {
-    let _ = cr.move_to(3.0, y);
-    let _ = cr.curve_to(5.5, y - 3.0, 8.5, y + 3.0, 12.0, y);
-    let _ = cr.curve_to(15.5, y - 3.0, 18.5, y + 3.0, 21.0, y);
+    cr.move_to(3.0, y);
+    cr.curve_to(5.5, y - 3.0, 8.5, y + 3.0, 12.0, y);
+    cr.curve_to(15.5, y - 3.0, 18.5, y + 3.0, 21.0, y);
 }
 
 fn gear(cr: &Context) {
@@ -163,23 +163,23 @@ fn gear(cr: &Context) {
             let x = ((cx + cos * radius) * 100.0).round() / 100.0;
             let y = ((cy + sin * radius) * 100.0).round() / 100.0;
             if index == 0 && corner == 0 {
-                let _ = cr.move_to(x, y);
+                cr.move_to(x, y);
             } else {
-                let _ = cr.line_to(x, y);
+                cr.line_to(x, y);
             }
         }
     }
-    let _ = cr.close_path();
-    let _ = cr.new_sub_path();
-    let _ = cr.arc(cx, cy, 3.4, 0.0, std::f64::consts::TAU);
-    let _ = cr.set_fill_rule(cairo::FillRule::EvenOdd);
+    cr.close_path();
+    cr.new_sub_path();
+    cr.arc(cx, cy, 3.4, 0.0, std::f64::consts::TAU);
+    cr.set_fill_rule(cairo::FillRule::EvenOdd);
     let _ = cr.fill();
 }
 
 fn stroke_only(cr: &Context, width: f64) {
-    let _ = cr.set_line_width(width);
-    let _ = cr.set_line_cap(cairo::LineCap::Round);
-    let _ = cr.set_line_join(cairo::LineJoin::Round);
+    cr.set_line_width(width);
+    cr.set_line_cap(cairo::LineCap::Round);
+    cr.set_line_join(cairo::LineJoin::Round);
     let _ = cr.stroke();
 }
 
@@ -245,8 +245,8 @@ pub fn move_point(points: &mut [FanPoint], index: usize, temp: i32, speed: i32) 
     points[index].speed = speed.clamp(points[index - 1].speed, points[index + 1].speed);
 }
 
-/// Insert a middle point. Endpoints stay put, so a click outside the span returns `None`.
-pub fn insert_point(points: &mut Vec<FanPoint>, temp: i32, _speed: i32) -> Option<usize> {
+/// Insert a point on the curve. Endpoints stay put, so a click outside the span returns `None`.
+pub fn insert_point(points: &mut Vec<FanPoint>, temp: i32) -> Option<usize> {
     if points.iter().any(|point| point.temp == temp) { return None; }
     let index = points.iter().position(|point| point.temp > temp).unwrap_or(points.len());
     if index == 0 || index == points.len() {
@@ -257,22 +257,22 @@ pub fn insert_point(points: &mut Vec<FanPoint>, temp: i32, _speed: i32) -> Optio
     Some(index)
 }
 
-pub fn chart(cr: &Context, width: f64, height: f64, temp_max: i32, points: &[FanPoint], accent: (f64, f64, f64), selected: Option<usize>, hover: Option<usize>, current: Option<f64>) {
+pub fn chart(cr: &Context, width: f64, height: f64, temp_max: i32, points: &[FanPoint], accent: (f64, f64, f64), selected: Option<usize>, hover: Option<usize>) {
     let plot = Plot::new(width, height, temp_max);
-    let _ = cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-    let _ = cr.set_font_size(11.0);
+    cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+    cr.set_font_size(11.0);
     source_hex(cr, "#848484");
     for speed in [0, 25, 50, 75, 100] {
         let y = plot.xy(TEMP_MIN_C, speed).1;
         source_hex(cr, "#2c2c2c");
-        let _ = cr.move_to(plot.left, y);
-        let _ = cr.line_to(plot.left + plot.width, y);
-        let _ = cr.set_line_width(1.0);
+        cr.move_to(plot.left, y);
+        cr.line_to(plot.left + plot.width, y);
+        cr.set_line_width(1.0);
         let _ = cr.stroke();
         let label = format!("{speed}");
         source_hex(cr, "#848484");
         let label_width = cr.text_extents(&label).map_or(0.0, |text| text.x_advance());
-        let _ = cr.move_to(plot.left - 6.0 - label_width, y + 4.0);
+        cr.move_to(plot.left - 6.0 - label_width, y + 4.0);
         let _ = cr.show_text(&label);
     }
     for temp in (TEMP_MIN_C..=temp_max).step_by(10) {
@@ -297,35 +297,28 @@ pub fn chart(cr: &Context, width: f64, height: f64, temp_max: i32, points: &[Fan
         cr.set_source_rgba(accent.0, accent.1, accent.2, 40.0 / 255.0);
         let _ = cr.fill();
         let (x, y) = plot.xy(points[0].temp, points[0].speed);
-        let _ = cr.move_to(x, y);
+        cr.move_to(x, y);
         for point in points.iter().skip(1) {
             let (x, y) = plot.xy(point.temp, point.speed);
-            let _ = cr.line_to(x, y);
+            cr.line_to(x, y);
         }
-        let _ = cr.set_source_rgb(accent.0, accent.1, accent.2);
-        let _ = cr.set_line_width(2.0);
-        let _ = cr.set_line_cap(cairo::LineCap::Round);
-        let _ = cr.set_line_join(cairo::LineJoin::Round);
-        let _ = cr.stroke();
-    }
-    if let Some(temp) = current {
-        let (x, _) = plot.xy(round_i32(temp), 0);
-        let _ = cr.set_source_rgba(accent.0, accent.1, accent.2, 0.35);
-        let _ = cr.move_to(x, plot.top);
-        let _ = cr.line_to(x, plot.top + plot.height);
+        cr.set_source_rgb(accent.0, accent.1, accent.2);
+        cr.set_line_width(2.0);
+        cr.set_line_cap(cairo::LineCap::Round);
+        cr.set_line_join(cairo::LineJoin::Round);
         let _ = cr.stroke();
     }
     for (index, point) in points.iter().enumerate() {
         let (x, y) = plot.xy(point.temp, point.speed);
         source_hex(cr, "#161616");
-        let _ = cr.arc(x, y, 5.0, 0.0, std::f64::consts::TAU);
+        cr.arc(x, y, 5.0, 0.0, std::f64::consts::TAU);
         let _ = cr.fill_preserve();
         cr.set_source_rgb(accent.0, accent.1, accent.2);
         cr.set_line_width(2.0);
         let _ = cr.stroke();
         if selected == Some(index) {
             source_hex(cr, "#ffffff");
-            let _ = cr.arc(x, y, 3.0, 0.0, std::f64::consts::TAU);
+            cr.arc(x, y, 3.0, 0.0, std::f64::consts::TAU);
             let _ = cr.fill();
         }
     }
@@ -542,11 +535,11 @@ impl<'a> KeyPen<'a> {
         let radius = self.radius.min(h / 3.0);
         let bright = i32::from(color.red) * 299 + i32::from(color.green) * 587 + i32::from(color.blue) * 114;
         if self.enabled && color.red.max(color.green).max(color.blue) > 30 && !self.compact {
-            let _ = cr.set_source_rgba(f64::from(color.red) / 255.0, f64::from(color.green) / 255.0, f64::from(color.blue) / 255.0, 36.0 / 255.0);
+            cr.set_source_rgba(f64::from(color.red) / 255.0, f64::from(color.green) / 255.0, f64::from(color.blue) / 255.0, 36.0 / 255.0);
             rounded(cr, x - 1.0, y - 1.0, w + 2.0, h + 2.0, radius + 1.0);
             let _ = cr.fill();
         }
-        let _ = cr.set_source_rgb(f64::from(color.red) / 255.0, f64::from(color.green) / 255.0, f64::from(color.blue) / 255.0);
+        cr.set_source_rgb(f64::from(color.red) / 255.0, f64::from(color.green) / 255.0, f64::from(color.blue) / 255.0);
         rounded(cr, x, y, w, h, radius);
         let _ = cr.fill();
         if self.compact || label.is_empty() { return; }
@@ -578,10 +571,6 @@ fn key_color(label: &str, center: f64, zones: i32, enabled: bool, colors: &[RgbC
     colors.get(zone).copied().unwrap_or(colors[0])
 }
 
-pub fn key_zone(width: f64, height: f64, x: f64, y: f64) -> Option<usize> {
-    key_boxes(width, height, false).into_iter().find(|key| x >= key.x && x <= key.x + key.w && y >= key.y && y <= key.y + key.h).map(|key| zone_for_key(key.label, key.center_units, 15.0))
-}
-
 pub fn hue_strip(cr: &Context, width: f64, height: f64, current: (f64, f64, f64)) {
     paint_strip(cr, width, height, current, |index, steps| hsl_to_rgb(index as f64 / steps as f64, 0.85, 0.55));
 }
@@ -603,9 +592,9 @@ fn paint_strip(cr: &Context, width: f64, height: f64, current: (f64, f64, f64), 
         let (red, green, blue) = (f64::from(unit_channel(red)) / 255.0, f64::from(unit_channel(green)) / 255.0, f64::from(unit_channel(blue)) / 255.0);
         let distance = (red - current.0).powi(2) + (green - current.1).powi(2) + (blue - current.2).powi(2);
         if distance < nearest.1 { nearest = (index, distance); }
-        let _ = cr.set_source_rgb(red, green, blue);
+        cr.set_source_rgb(red, green, blue);
         let x = (width * f64::from(index) / f64::from(steps)).floor();
-        let _ = cr.rectangle(x, 0.0, (width / f64::from(steps) + 1.0).floor(), height);
+        cr.rectangle(x, 0.0, (width / f64::from(steps) + 1.0).floor(), height);
         let _ = cr.fill();
     }
     if nearest.1 <= 1200.0 / (255.0 * 255.0) {
@@ -626,10 +615,6 @@ pub fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> (f64, f64, f64) 
     let m = lightness - chroma / 2.0;
     (r + m, g + m, b + m)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/rust/victus-hub/ui/paint.rs"]
-mod regression_tests;
 
 pub fn chip(cr: &Context, width: f64, height: f64, hex: &str) {
     source_hex(cr, hex);
@@ -668,16 +653,16 @@ pub fn sensor_chart(cr: &Context, width: f64, height: f64, samples: &[Option<f64
     for frac in [0.0, 0.2, 0.4, 0.6, 0.8, 1.0] {
         let y = frac * height;
         source_hex(cr, if frac == 0.0 || frac == 1.0 { "#444444" } else { "#3A3A3A" });
-        let _ = cr.set_line_width(1.0);
-        let _ = cr.move_to(0.0, y);
-        let _ = cr.line_to(width, y);
+        cr.set_line_width(1.0);
+        cr.move_to(0.0, y);
+        cr.line_to(width, y);
         let _ = cr.stroke();
     }
     source_hex(cr, "#444444");
-    let _ = cr.move_to(0.5, 0.0);
-    let _ = cr.line_to(0.5, height);
-    let _ = cr.move_to(width - 0.5, 0.0);
-    let _ = cr.line_to(width - 0.5, height);
+    cr.move_to(0.5, 0.0);
+    cr.line_to(0.5, height);
+    cr.move_to(width - 0.5, 0.0);
+    cr.line_to(width - 0.5, height);
     let _ = cr.stroke();
 
     let valid: Vec<usize> = samples.iter().enumerate().filter_map(|(index, value)| value.map(|_| index)).collect();
@@ -689,35 +674,40 @@ pub fn sensor_chart(cr: &Context, width: f64, height: f64, samples: &[Option<f64
         let Some(right_value) = samples[right] else { continue };
         steps.push(Step { left, left_value, right, right_value });
     }
+    // All lines are level or upright, so they are sharp without smoothing, and
+    // are drawn in less than half the time.
+    cr.set_antialias(cairo::Antialias::None);
     if let (Some(first), Some(last)) = (steps.first(), steps.last()) {
-        let _ = cr.new_path();
-        let _ = cr.move_to(x_for(first.left), y_for(first.left_value));
+        cr.new_path();
+        cr.move_to(x_for(first.left), y_for(first.left_value));
         for step in &steps {
-            let _ = cr.line_to(x_for(step.right), y_for(step.left_value));
-            let _ = cr.line_to(x_for(step.right), y_for(step.right_value));
+            cr.line_to(x_for(step.right), y_for(step.left_value));
+            cr.line_to(x_for(step.right), y_for(step.right_value));
         }
-        let _ = cr.line_to(x_for(last.right), height);
-        let _ = cr.line_to(x_for(first.left), height);
-        let _ = cr.close_path();
-        let _ = cr.set_source_rgba(accent.0, accent.1, accent.2, 128.0 / 255.0);
+        cr.line_to(x_for(last.right), height);
+        cr.line_to(x_for(first.left), height);
+        cr.close_path();
+        cr.set_source_rgba(accent.0, accent.1, accent.2, 128.0 / 255.0);
         let _ = cr.fill();
 
-        let _ = cr.new_path();
-        let _ = cr.move_to(x_for(first.left), y_for(first.left_value));
+        cr.new_path();
+        cr.move_to(x_for(first.left), y_for(first.left_value));
         for step in &steps {
-            let _ = cr.line_to(x_for(step.right), y_for(step.left_value));
-            let _ = cr.line_to(x_for(step.right), y_for(step.right_value));
+            cr.line_to(x_for(step.right), y_for(step.left_value));
+            cr.line_to(x_for(step.right), y_for(step.right_value));
         }
-        let _ = cr.set_source_rgb(accent.0, accent.1, accent.2);
-        let _ = cr.set_line_width(2.0);
+        cr.set_source_rgb(accent.0, accent.1, accent.2);
+        cr.set_line_width(2.0);
         let _ = cr.stroke();
     }
+
+    cr.set_antialias(cairo::Antialias::Default);
 
     let Some(index) = hover.filter(|index| steps.iter().any(|step| step.left <= *index && *index <= step.right)) else { return };
     let Some(step) = steps.iter().find(|step| step.left <= index && index <= step.right) else { return };
     let label = if unit.is_empty() { format!("{:.1}", step.left_value) } else { format!("{:.1} {unit}", step.left_value) };
-    let _ = cr.select_font_face("IBM Plex Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-    let _ = cr.set_font_size(11.0);
+    cr.select_font_face("IBM Plex Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+    cr.set_font_size(11.0);
     let width_px = cr.text_extents(&label).map(|extents| extents.width()).unwrap_or(label.len() as f64 * 7.0);
     let tip_w = width_px + 14.0;
     let tip_h = 22.0;
@@ -734,11 +724,11 @@ pub fn sensor_chart(cr: &Context, width: f64, height: f64, samples: &[Option<f64
     source_hex(cr, "#303030");
     rounded(cr, tip_x, tip_y, tip_w, tip_h, 4.0);
     let _ = cr.fill_preserve();
-    let _ = cr.set_source_rgb(accent.0, accent.1, accent.2);
-    let _ = cr.set_line_width(1.0);
+    cr.set_source_rgb(accent.0, accent.1, accent.2);
+    cr.set_line_width(1.0);
     let _ = cr.stroke();
-    let _ = cr.set_source_rgb(1.0, 1.0, 1.0);
-    let _ = cr.move_to(tip_x + 7.0, tip_y + 15.0);
+    cr.set_source_rgb(1.0, 1.0, 1.0);
+    cr.move_to(tip_x + 7.0, tip_y + 15.0);
     let _ = cr.show_text(&label);
 }
 
@@ -757,23 +747,6 @@ pub fn rgb_to_hsv(red: f64, green: f64, blue: f64) -> (f64, f64, f64) {
     };
     let saturation = if max == 0.0 { 0.0 } else { delta / max };
     (hue, saturation, max)
-}
-
-pub fn hsv_to_rgb(hue: f64, saturation: f64, value: f64) -> (f64, f64, f64) {
-    let hue = hue.rem_euclid(1.0) * 6.0;
-    let sector = hue.floor();
-    let fraction = hue - sector;
-    let p = value * (1.0 - saturation);
-    let q = value * (1.0 - fraction * saturation);
-    let t = value * (1.0 - (1.0 - fraction) * saturation);
-    match round_i32(sector) {
-        0 => (value, t, p),
-        1 => (q, value, p),
-        2 => (p, value, t),
-        3 => (p, q, value),
-        4 => (t, p, value),
-        _ => (value, p, q),
-    }
 }
 
 pub fn unit_rgb(hex: &str) -> (f64, f64, f64) {
@@ -802,15 +775,19 @@ pub fn round_i32(value: f64) -> i32 {
 
 fn source_hex(cr: &Context, hex: &str) {
     let (red, green, blue) = unit_rgb(hex);
-    let _ = cr.set_source_rgb(red, green, blue);
+    cr.set_source_rgb(red, green, blue);
 }
 
 pub(super) fn rounded(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64) {
     let radius = radius.min(width / 2.0).min(height / 2.0).max(0.0);
-    let _ = cr.new_sub_path();
-    let _ = cr.arc(x + width - radius, y + radius, radius, -std::f64::consts::FRAC_PI_2, 0.0);
-    let _ = cr.arc(x + width - radius, y + height - radius, radius, 0.0, std::f64::consts::FRAC_PI_2);
-    let _ = cr.arc(x + radius, y + height - radius, radius, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
-    let _ = cr.arc(x + radius, y + radius, radius, std::f64::consts::PI, std::f64::consts::PI + std::f64::consts::FRAC_PI_2);
-    let _ = cr.close_path();
+    cr.new_sub_path();
+    cr.arc(x + width - radius, y + radius, radius, -std::f64::consts::FRAC_PI_2, 0.0);
+    cr.arc(x + width - radius, y + height - radius, radius, 0.0, std::f64::consts::FRAC_PI_2);
+    cr.arc(x + radius, y + height - radius, radius, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+    cr.arc(x + radius, y + radius, radius, std::f64::consts::PI, std::f64::consts::PI + std::f64::consts::FRAC_PI_2);
+    cr.close_path();
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/rust/victus-hub/ui/paint.rs"]
+mod tests;

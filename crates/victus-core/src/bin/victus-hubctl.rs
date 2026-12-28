@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use victus_core::{
-    config_to_value, fan_mode_steps, lighting_to_value, parse_sensors_response, state_from_value, transact, valid_battery_limit,
-    FanMode, DEFAULT_SOCKET, GPU_POWER_LEVELS, POWER_GAIN_MAX_W,
+    config_to_value, lighting_to_value, parse_sensors_response, state_from_value, transact, valid_battery_limit, FanMode,
+    DEFAULT_SOCKET, GPU_POWER_LEVELS, POWER_GAIN_MAX_W,
 };
 
 const HELP: &str = "\
@@ -26,7 +26,6 @@ VICTUS_HUB_SOCKET names another daemon socket.";
 
 const SENSORS: &str = "sensors\tcpu-temp,gpu-temp,cpu-fan,gpu-fan";
 const PROFILES: [&str; 3] = ["eco", "balanced", "performance"];
-const FAN_MODES: [(&str, FanMode); 4] = [("auto", FanMode::Auto), ("smart", FanMode::Smart), ("max", FanMode::Max), ("custom", FanMode::Custom)];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -99,12 +98,12 @@ fn requests(args: &[&str], state: &Value) -> Result<Vec<String>, String> {
     match args {
         ["profile", name] => Ok(vec![format!("set-profile\t{}", index(&PROFILES, name)?)]),
         ["fan", name] => {
-            let mode = FAN_MODES[index(&FAN_MODES.map(|(name, _)| name), name)?].1;
+            let mode = FanMode::ALL[index(&FanMode::ALL.map(FanMode::key), name)?];
             if !state["capabilities"]["fan_modes"].as_array().is_some_and(|modes| modes.iter().any(|mode| mode == name)) {
                 return Err("This laptop does not offer that fan mode.".to_owned());
             }
-            let last = fan_mode_steps(&state_from_value(state).fan, mode).pop().ok_or("no fan mode")?;
-            Ok(vec![format!("fan-config\t{}", config_to_value(&last))])
+            let config = state_from_value(state).fan.with_mode(mode);
+            Ok(vec![format!("fan-config\t{}", config_to_value(&config))])
         }
         ["gpu-power", name] => {
             let level = index(&GPU_POWER_LEVELS, name)?;

@@ -47,20 +47,24 @@ function source(cr, color, alpha = 1) {
     cr.setSourceRGBA(...color.map(part => part / 255), alpha);
 }
 
-/** Only measures unless it is told to draw. */
+/**
+ * Only measures unless it is told to draw. `widths` keeps what was measured,
+ * because laying out text is slow and the desktop waits for it.
+ */
 class Pen {
-    constructor(cr, draws, outline) {
+    constructor(cr, font, widths, draws, outline) {
         this._cr = cr;
+        this._widths = widths;
         this._draws = draws;
         this._outline = outline;
         this._layout = PangoCairo.create_layout(cr);
-        this._font = St.ThemeContext.get_for_stage(global.stage).get_font().copy();
+        this._font = font.copy();
         const attributes = new Pango.AttrList();
         attributes.insert(Pango.attr_font_features_new('tnum'));
         this._layout.set_attributes(attributes);
     }
 
-    width(text, [size, weight]) {
+    _set(text, [size, weight]) {
         this._font.set_absolute_size(size * Pango.SCALE);
         this._font.set_weight(weight);
         this._layout.set_font_description(this._font);
@@ -68,10 +72,26 @@ class Pen {
         return this._layout.get_size()[0] / Pango.SCALE;
     }
 
+    /** All digits have the same width, so this is not measured for each number. */
+    width(text, font) {
+        const key = `${font} ${text.replace(/\d/g, '0')}`;
+        let width = this._widths.get(key);
+        if (width === undefined) {
+            width = this._set(text, font);
+            this._widths.set(key, width);
+        }
+        return width;
+    }
+
     text(x, baseline, text, font, color) {
-        const width = this.width(text, font);
-        if (!this._draws)
-            return width;
+        if (this._draws) {
+            this._set(text, font);
+            this._show(x, baseline, color);
+        }
+        return this.width(text, font);
+    }
+
+    _show(x, baseline, color) {
         const cr = this._cr;
         const y = baseline - this._layout.get_baseline() / Pango.SCALE;
         if (this._outline) {
@@ -86,13 +106,14 @@ class Pen {
         cr.moveTo(x, y);
         source(cr, color);
         PangoCairo.show_layout(cr, this._layout);
-        return width;
     }
 
     /** Text that ends at `right`. */
     _right(right, baseline, text, font, color) {
-        const width = this.width(text, font);
-        this.text(right - width, baseline, text, font, color);
+        if (!this._draws)
+            return this.width(text, font);
+        const width = this._set(text, font);
+        this._show(right - width, baseline, color);
         return width;
     }
 
@@ -273,6 +294,8 @@ export class Readout {
         this._sensors = null;
         this._frames = null;
         this._shown = '';
+        this._fontName = '';
+        this._widths = new Map();
         // Not reactive, so clicks go to what is behind it.
         this._area = new St.Widget({layout_manager: new Clutter.BinLayout()});
         this._canvas = new St.DrawingArea({style_class: 'victus-hub-readout', x_expand: true, y_expand: true});
@@ -309,8 +332,11 @@ export class Readout {
         const keys = Settings.sensorKeys(show);
         if (keys.length > 0) {
             this._sampler.set(this, keys, SECONDS, sensors => {
+                // Later ones are drawn with the frames, all in one picture.
+                const first = !this._sensors;
                 this._sensors = sensors;
-                this._refresh();
+                if (first)
+                    this._refresh();
             });
         } else {
             this._sampler.delete(this);
@@ -337,8 +363,15 @@ export class Readout {
     /** Draw again if anything on the screen changes. */
     _refresh() {
         const {show, layout, size, background} = this._settings;
-        const time = GLib.DateTime.new_now_local().format('%H:%M');
+        const time = show.includes('time') ? GLib.DateTime.new_now_local().format('%H:%M') : '';
+        const font = St.ThemeContext.get_for_stage(global.stage).get_font();
+        if (this._fontName !== font.to_string()) {
+            this._fontName = font.to_string();
+            this._widths.clear();
+            this._pen = new Pen(this._measure, font, this._widths, false, false);
+        }
         const content = {
+            font: this._fontName,
             show, layout, size, background,
             scale: Settings.SCALES[size] * scale(),
             rows: Settings.readoutRows(show, this._sensors, time),
@@ -349,7 +382,7 @@ export class Readout {
             return;
         this._shown = shown;
         this._content = content;
-        content.area = new Pen(this._measure, false, false).draw(content);
+        content.area = this._pen.draw(content);
         this._canvas.set_size(...content.area.map(length => Math.ceil(length * content.scale)));
         this._canvas.visible = content.area[0] > 0;
         this._canvas.queue_repaint();
@@ -363,7 +396,7 @@ export class Readout {
             rounded(cr, ...area, 12);
             source(cr, [22, 22, 22], background / 100);
             cr.fill();
-            new Pen(cr, true, background <= 50).draw(this._content);
+            new Pen(cr, Pango.FontDescription.from_string(this._content.font), this._widths, true, background <= 50).draw(this._content);
         }
         cr.$dispose();
     }

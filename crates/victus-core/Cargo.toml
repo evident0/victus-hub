@@ -7,7 +7,6 @@ rust-version.workspace = true
 description = "Shared protocol, fan, lighting, and policy logic for Victus Hub"
 
 [dependencies]
-serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 log.workspace = true

@@ -5,19 +5,17 @@ use std::time::{Duration, Instant};
 use gtk4::glib;
 use gtk4::prelude::*;
 use victus_core::{
-    config_to_value, effect_is_animated, normalize_lighting_settings, request_key_for_graph, step_increment, ExtraSensor,
-    FanMode, SensorSnapshot, CPU_TEMP_MAX_C, CURVE_RESPONSE_AGGRESSIVE, GPU_TEMP_MAX_C,
+    effect_is_animated, normalize_lighting_settings, request_key_for_graph, step_increment,
+    ExtraSensor, FanMode, SensorSnapshot, CPU_TEMP_MAX_C, CURVE_RESPONSE_AGGRESSIVE, GPU_TEMP_MAX_C,
 };
 
-use super::actions::{
-    commit, control_result, frequency_note, power_form, refresh_power_actions, show_status, take_due,
-};
+use super::actions::{commit, control_result, frequency_note, power_form, refresh_power_actions, show_status, take_due};
 use super::graph;
 use super::host::refresh_frequency;
 use super::keyboard::{ignores_color, needs_color2, sync_color_entries};
 use super::labels::{
-    accent_hex, accent_rgb, max_return_index, curve_points, fan_description, fan_mode_key,
-    light_subtitle, mark_key, mode_name, power_subtitle, program_frequency_slider, program_power_slider,
+    accent_hex, accent_rgb, curve_points, fan_description, light_subtitle, mark_key, max_return_index, mode_name,
+    power_subtitle, program_frequency_slider, program_power_slider,
 };
 use super::maintenance::{show_diagnostics, show_release, show_startup_release};
 use super::pages;
@@ -29,7 +27,7 @@ use super::readings::{
 use super::session::{BackgroundEvent, Running, SensorUpdate, Session};
 use super::shell::arm_tick;
 use super::widgets;
-use crate::{lighting_request, power_status_line};
+use crate::{fan_request, lighting_request, power_status_line};
 
 const ACCENT_CSS: &str = "\
 window.victus button.seg-btn.on:not(.animated-seg) { background: {color}; } \
@@ -170,7 +168,7 @@ pub(super) fn flush_lighting(session: &Session) {
 pub(super) fn flush_fan(session: &Session) {
     let (request, offline, conf, fan) = {
         let model = session.model.borrow();
-        (format!("fan-config\t{}", config_to_value(&model.state.fan)), model.offline, model.host.conf_path.clone(), model.state.fan.clone())
+        (fan_request(&model.state.fan), model.offline, model.host.conf_path.clone(), model.state.fan.clone())
     };
     let saved = crate::persist::remember_fan(offline, &conf, &fan);
     let _ = commit(session, &request);
@@ -240,8 +238,8 @@ pub(super) fn refresh_view(session: &Session) {
     let mux_index = model.host.mux.iter().position(|choice| choice.index == model.host.mux_index);
     drop(model);
     widgets::mark(&session.built.home.profile_buttons, usize::try_from(profile.clamp(0, 2)).ok());
-    mark_key(&session.built.home.fan_buttons, &session.built.home.fan_keys, fan_mode_key(mode));
-    mark_key(&session.built.fans.mode_buttons, &session.built.fans.mode_keys, fan_mode_key(mode));
+    mark_key(&session.built.home.fan_buttons, &session.built.home.fan_keys, mode.key());
+    mark_key(&session.built.fans.mode_buttons, &session.built.fans.mode_keys, mode.key());
     session.built.home.curve_row.set_visible(mode == FanMode::Custom);
     session.built.fans.editor.set_visible(mode == FanMode::Custom);
     session.built.fans.info.set_visible(mode != FanMode::Custom);
@@ -302,9 +300,8 @@ pub(super) fn paint_chart(session: &Session, cr: &gtk4::cairo::Context, width: i
     let temp_max = if cpu { CPU_TEMP_MAX_C } else { GPU_TEMP_MAX_C };
     let points = curve_points(&model.state.fan, model.profile, cpu);
     let accent = if cpu { accent_rgb(model.profile) } else { paint::unit_rgb("#E2572C") };
-    let current = None;
     let selected = session.selected_point.get();
-    paint::chart(cr, f64::from(width), f64::from(height), temp_max, points, accent, selected, session.fan_hover.get(), current);
+    paint::chart(cr, f64::from(width), f64::from(height), temp_max, points, accent, selected, session.fan_hover.get());
 }
 
 pub(super) fn apply_remote_state(session: &Session, value: &serde_json::Value) {

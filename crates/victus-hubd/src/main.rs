@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use victus_core::{debug_level_from_value, state_path_from_env, terminal_line_visible, transact, DEFAULT_SOCKET};
-use victus_hubd::{discover_keyboards, serve_with_workers, Peer, Platform, Runtime, SysPlatform};
+use victus_hubd::{discover_keyboards, serve, Peer, Platform, Runtime, SysPlatform};
 use gio::prelude::*;
 
 fn main() {
@@ -77,7 +77,7 @@ fn main() {
     spawn_keyboard(Arc::clone(&runtime), Arc::clone(&stop), last_input, keyboard_active);
     eprintln!("victus-hubd listening on {}", args.socket.display());
     let server_runtime = Arc::clone(&runtime);
-    if let Err(error) = serve_with_workers(&args.socket, server_runtime, sampler, commands, authenticate, Arc::clone(&stop)) {
+    if let Err(error) = serve(&args.socket, server_runtime, sampler, commands, authenticate, Arc::clone(&stop)) {
         eprintln!("{error}");
         std::process::exit(1);
     }

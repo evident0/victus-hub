@@ -121,9 +121,14 @@ class Overlay {
         this._retryId = 0;
         Main.popModal(this._grab);
         global.focus_manager.remove_group(this._space);
-        Main.layoutManager.removeChrome(this._space);
-        this._space.destroy();
+        const space = this._space;
         this._space = null;
+        Main.layoutManager.removeChrome(space);
+        // Takes a few milliseconds, which the next picture need not wait for.
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            space.destroy();
+            return GLib.SOURCE_REMOVE;
+        });
         this._closed();
     }
 
@@ -255,11 +260,10 @@ class Overlay {
     _setReadout(change) {
         this._readout = {...this._readout, ...change};
         this._markReadout();
-        try {
-            this._readoutChanged(this._readout);
-        } catch (error) {
-            this._showStatus(error.message);
-        }
+        this._readoutChanged(this._readout).catch(error => {
+            if (this._space)
+                this._showStatus(error.message);
+        });
     }
 
     _markReadout() {
@@ -367,6 +371,7 @@ export default class VictusHubExtension extends Extension {
                 this._toggle();
         });
         this._sampler = new Sampler();
+        Settings.forget();
         this._graphs = new Graphs(this._sampler);
         this._showReadout(Settings.load());
     }
@@ -399,7 +404,7 @@ export default class VictusHubExtension extends Extension {
             return;
         this._overlay = new Overlay(this._sampler, this._graphs, Settings.load(), readout => {
             this._showReadout(readout);
-            Settings.save(readout);
+            return Settings.save(readout);
         }, () => {
             this._overlay = null;
         });

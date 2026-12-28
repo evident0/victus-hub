@@ -35,7 +35,7 @@ impl Default for State {
         Self {
             profile: Some(1),
             fan_mode: FanMode::Auto,
-            fan_modes: all_fan_modes().into_iter().map(str::to_owned).collect(),
+            fan_modes: FanMode::ALL.map(|mode| mode.key().to_owned()).to_vec(),
         }
     }
 }
@@ -78,10 +78,9 @@ impl Tray {
         append(&menu, &PredefinedMenuItem::separator())?;
         append(&menu, &MenuItem::with_id("fans", "Fan Mode", false, None))?;
         let mut fans = Vec::new();
-        for key in all_fan_modes() {
-            let mode = fan_mode_from_key(key).expect("known fan mode");
+        for mode in FanMode::ALL {
             let item = CheckMenuItem::with_id(
-                format!("fan-{key}"),
+                format!("fan-{}", mode.key()),
                 mode.label(),
                 true,
                 mode == FanMode::Auto,
@@ -119,36 +118,10 @@ impl Tray {
                 item.set_checked(checked);
             }
             let enabled = state.fan_modes.is_empty()
-                || state
-                    .fan_modes
-                    .iter()
-                    .any(|key| *key == fan_mode_key(*mode));
+                || state.fan_modes.iter().any(|key| *key == mode.key());
             item.set_enabled(enabled);
         }
     }
-}
-
-pub fn fan_mode_key(mode: FanMode) -> &'static str {
-    match mode {
-        FanMode::Auto => "auto",
-        FanMode::Smart => "smart",
-        FanMode::Max => "max",
-        FanMode::Custom => "custom",
-    }
-}
-
-pub fn fan_mode_from_key(key: &str) -> Option<FanMode> {
-    match key {
-        "auto" => Some(FanMode::Auto),
-        "smart" => Some(FanMode::Smart),
-        "max" => Some(FanMode::Max),
-        "custom" => Some(FanMode::Custom),
-        _ => None,
-    }
-}
-
-fn all_fan_modes() -> [&'static str; 4] {
-    ["auto", "smart", "max", "custom"]
 }
 
 fn menu_action(id: &str) -> Option<Action> {
@@ -164,7 +137,7 @@ fn menu_action(id: &str) -> Option<Action> {
                     .map(Action::Profile);
             }
             id.strip_prefix("fan-")
-                .and_then(fan_mode_from_key)
+                .and_then(FanMode::from_key)
                 .map(Action::Fan)
         }
     }

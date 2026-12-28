@@ -137,21 +137,12 @@ fn cell(value: &str) -> String {
     if cleaned.is_empty() { "—".to_owned() } else { cleaned.to_owned() }
 }
 
+/// Without the colour codes of terminal output.
 fn strip_ansi(line: &str) -> String {
-    let mut out = String::new();
-    let bytes = line.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == 0x1b && index + 1 < bytes.len() && bytes[index + 1] == b'[' {
-            index += 2;
-            while index < bytes.len() && bytes[index] != b'm' {
-                index += 1;
-            }
-            index += 1;
-            continue;
-        }
-        out.push(bytes[index] as char);
-        index += 1;
+    let mut parts = line.split("\x1b[");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str(part.split_once('m').map_or("", |(_, text)| text));
     }
     out
 }

@@ -2,6 +2,8 @@ use super::*;
 use crate::platform::FakePlatform;
 use victus_core::{offline_scratch, transact, DEFAULT_SOCKET};
 
+fn fake() -> Arc<Mutex<FakePlatform>> { Arc::new(Mutex::new(FakePlatform::default())) }
+
 #[test]
 fn locked_subscriber_disconnects_and_is_removed() {
     let (server, mut client) = UnixStream::pair().unwrap();
@@ -41,7 +43,7 @@ fn server_answers_on_a_temporary_socket() {
     let server_stop = Arc::clone(&stop);
     let server_path = path.clone();
     let server = thread::spawn(move || {
-        serve(&server_path, runtime, |_uid, pid| Peer { uid: 0, pid, authorized: true }, server_stop)
+        serve(&server_path, runtime, fake(), fake(), |_uid, pid| Peer { uid: 0, pid, authorized: true }, server_stop)
     });
     let mut reply = None;
     for _ in 0..50 {
@@ -87,7 +89,7 @@ fn authorization_is_rechecked_after_the_request_arrives() {
     let server_path = path.clone();
     let server_stop = Arc::clone(&stop);
     let server_allowed = Arc::clone(&allowed);
-    let server = thread::spawn(move || serve(&server_path, runtime, move |_, pid| {
+    let server = thread::spawn(move || serve(&server_path, runtime, fake(), fake(), move |_, pid| {
         let authorized = server_allowed.load(Ordering::Relaxed);
         let _ = checked_tx.try_send(());
         Peer { uid: 1000, pid, authorized }

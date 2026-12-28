@@ -275,6 +275,8 @@ pub(super) struct Readout {
     /// The window whose frames these are, and the script's clock.
     source: Cell<(u32, f64)>,
     counted: Cell<bool>,
+    /// Whether a report was drawn since the last tick.
+    reported: Cell<bool>,
     content: RefCell<Option<Content>>,
     /// The content's size before it is scaled.
     size: Cell<(f64, f64)>,
@@ -290,7 +292,7 @@ impl Readout {
         window.set_child(Some(&area));
         let readout = Rc::new(Self {
             window, area, settings: Cell::new(settings), sensors: RefCell::default(), frames: RefCell::default(),
-            source: Cell::default(), counted: Cell::new(false), content: RefCell::default(), size: Cell::default(),
+            source: Cell::default(), counted: Cell::new(false), reported: Cell::new(false), content: RefCell::default(), size: Cell::default(),
         });
         let weak = Rc::downgrade(&readout);
         readout.area.set_draw_func(move |area, cr, _, _| if let Some(readout) = weak.upgrade() { readout.draw(area, cr); });
@@ -298,7 +300,8 @@ impl Readout {
         let weak = Rc::downgrade(&readout);
         glib::timeout_add_seconds_local(1, move || {
             let Some(readout) = weak.upgrade() else { return glib::ControlFlow::Break };
-            readout.refresh();
+            // The frames come once a second too, unless KWin dropped the script.
+            if !readout.reported.take() { readout.refresh(); }
             glib::ControlFlow::Continue
         });
         readout.refresh();
@@ -311,8 +314,9 @@ impl Readout {
     }
 
     pub(super) fn show(&self, sensors: Option<&SensorSnapshot>) {
-        *self.sensors.borrow_mut() = sensors.cloned();
-        self.refresh();
+        // Later ones are drawn with the frames or the clock, all in one picture.
+        // The compositor and the game have work with each one.
+        if self.sensors.replace(sensors.cloned()).is_none() { self.refresh(); }
     }
 
     pub(super) fn count_frames(&self, counted: bool) {
@@ -329,6 +333,7 @@ impl Readout {
             for time in &report.times { frames.add(*time); }
         }
         self.source.set((report.window, report.now));
+        self.reported.set(true);
         self.refresh();
     }
 

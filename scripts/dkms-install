@@ -26,8 +26,8 @@ fi
 dkms_version_installed() {
 	local status
 	status=$("${SUDO[@]}" dkms status -m "$1" -v "$2" -k "$KERNEL_RELEASE" 2>/dev/null) || return 1
-	printf '%s\n' "$status" | grep -Eq ': installed( \(Original modules exist\))?$' || return 1
-	! printf '%s\n' "$status" | grep -Evq ': installed( \(Original modules exist\))?$|: installed-weak '
+	grep -Eq ': installed( \(Original modules exist\))?$' <<< "$status" || return 1
+	! grep -Evq ': installed( \(Original modules exist\))?$|: installed-weak ' <<< "$status"
 }
 
 # 0 when the loaded module's build-id matches the selected file.
@@ -166,13 +166,13 @@ POST_INSTALL="dkms-post-install \${kernelver} $module"
 POST_REMOVE="dkms-post-remove \${kernelver} $module"
 CONF
 		drop_old_versions "$package" "$version" broken
-		if ! "${SUDO[@]}" dkms status -m "$package" -v "$version" | grep -q .; then
+		if [ -z "$("${SUDO[@]}" dkms status -m "$package" -v "$version")" ]; then
 			"${SUDO[@]}" dkms add -m "$package" -v "$version"
 		fi
 		if [ "$REBUILD" -eq 1 ]; then
 			# DKMS signs at build time; reinstalling a cached build preserves its old key.
 			"${SUDO[@]}" dkms build -m "$package" -v "$version" -k "$KERNEL_RELEASE" --force
-		elif ! "${SUDO[@]}" dkms status -m "$package" -v "$version" -k "$KERNEL_RELEASE" | grep -Eq ': (built|installed)'; then
+		elif ! grep -Eq ': (built|installed)' <<< "$("${SUDO[@]}" dkms status -m "$package" -v "$version" -k "$KERNEL_RELEASE")"; then
 			"${SUDO[@]}" dkms build -m "$package" -v "$version" -k "$KERNEL_RELEASE"
 		fi
 		# Remove previous package versions before installing the new one so only

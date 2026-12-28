@@ -3,7 +3,7 @@ use crate::ui::graphs::GraphSettings;
 use crate::ui::frames::FrameTimes;
 use crate::ui::readout::{rows, Item, Items, Layout, Level, Settings, Spot, TextSize};
 use serde_json::{json, Value};
-use victus_core::{snapshot_to_value, config_to_value, fan_mode_steps, FanConfig, FanMode, SensorSnapshot};
+use victus_core::{snapshot_to_value, config_to_value, FanConfig, FanMode, SensorSnapshot};
 
 #[test]
 fn installing_writes_the_extension_and_updates_an_old_one() {
@@ -99,9 +99,9 @@ fn the_extension_agrees_with_this_program() {
     let start = FanConfig { min_fan_change_pct: 4.0, ..FanConfig::default() };
     let mut cases = Vec::new();
     for (_, from) in modes {
-        let from = fan_mode_steps(&start, from).pop().unwrap();
+        let from = start.with_mode(from);
         for (name, to) in modes {
-            let expected = config_to_value(&fan_mode_steps(&from, to).pop().unwrap());
+            let expected = config_to_value(&from.with_mode(to));
             cases.push(json!({"start": config_to_value(&from), "mode": name, "expected": expected}));
         }
     }
@@ -140,7 +140,7 @@ fn the_extension_agrees_with_this_program() {
         const sensors = {{cpu_temp_c: 71.6, cpu_usage_pct: 43.2, cpu_power: ['38.4 W', ''], gpu_temp_c: null, gpu_usage_pct: null,
             gpu_power: ['Unavailable', ''], ram_usage_pct: 61, ram_used_gb: 9.12}};
         same(Settings.load(), {{pinned: true, corner: 'bottom', background: 50, layout: 'line', size: 'large', show: ['cpu', 'time']}});
-        Settings.save({{pinned: false, corner: 'top-right', background: 0, layout: 'card', size: 'small', show: ['fps', 'vram']}});
+        await Settings.save({{pinned: false, corner: 'top-right', background: 0, layout: 'card', size: 'small', show: ['fps', 'vram']}});
         same(SENSORS.map(({{key, name, unit, max}}) => [key, name, unit, max]), {sensors});
         const reading = {{...sensors, cpu_temp: ['71.6 C', ''], pwm_value: ['120 / 255', '']}};
         const find = key => SENSORS.find(sensor => sensor.key === key);
@@ -148,7 +148,9 @@ fn the_extension_agrees_with_this_program() {
             [71.6, 38.4, null, null, 120, 9.12, null]);
         same([find('cpu-temp').text(reading), find('cpu-fan').text(reading)], ['71.6 °C', '—']);
         same(Settings.loadGraphs(), {{sensors: ['cpu-temp', 'gpu-fan'], shown: true, pinned: true, x: 1, y: 2, width: 300, height: 50}});
-        Settings.saveGraphs({{sensors: ['ram-usage'], shown: true, pinned: false, x: 3.4, y: 4, width: 500, height: 90}});
+        // Each of these has to wait for the one before.
+        Settings.saveGraphs({{sensors: [], shown: false, pinned: true, x: 9, y: 9, width: 300, height: 50}});
+        await Settings.saveGraphs({{sensors: ['ram-usage'], shown: true, pinned: false, x: 3.4, y: 4, width: 500, height: 90}});
         print('passed');
     ", cases = Value::Array(cases), sensors = sensor_list(), readouts = readout_cases(), games = frame_cases());
     fs::write(root.join("test.js"), script).unwrap();

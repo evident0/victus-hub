@@ -1,11 +1,11 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use victus_core::{parse_sensors_response, request_key_for_graph, transact};
+use victus_core::{parse_sensors_response, request_key_for_graph, transact, watch_state};
 
 use super::session::{BackgroundEvent, SensorUpdate, Session};
 use crate::{connects_to_socket, Model};
@@ -38,7 +38,7 @@ pub(super) fn spawn_sensor_thread(
                     if let Ok(response) = transact(&socket, &request, Duration::from_secs(2)) {
                         if let Ok(snapshot) = parse_sensors_response(&response) {
                             let keys = request.split_once('\t').map(|(_, body)| body.split(',').map(str::to_owned).collect()).unwrap_or_default();
-                            let frequency = (index == 1).then(|| read_frequency_window());
+                            let frequency = (index == 1).then(read_frequency_window);
                             if tx.try_send(SensorUpdate { snapshot, keys, frequency }).is_ok() { let _ = (&*wake).write(&[1]); }
                         }
                     }
@@ -83,29 +83,7 @@ pub(super) fn spawn_state_stream(session: &Session) {
     std::thread::spawn(move || {
         let mut retry = 2;
         while !stop.load(Ordering::Relaxed) {
-            if let Ok(mut stream) = UnixStream::connect(&socket) {
-                stream.set_read_timeout(Some(Duration::from_secs(1))).ok();
-                stream.set_write_timeout(Some(Duration::from_secs(1))).ok();
-                if stream.write_all(b"shortcut-events\n").is_ok() {
-                    let mut reader = BufReader::new(stream);
-                    let mut line = String::new();
-                    while !stop.load(Ordering::Relaxed) {
-                        match reader.read_line(&mut line) {
-                            Ok(0) => break,
-                            Ok(_) => {
-                                if line.len() > 65_536 { break; }
-                                if line.trim() == "OK\tshortcut-events" { retry = 2; }
-                                if let Some(body) = line.strip_prefix("STATE\t") {
-                                    if let Ok(value) = serde_json::from_str(body.trim()) { tx.send(BackgroundEvent::State(value)); }
-                                } else if line.starts_with("ERR\t") { break; }
-                                line.clear();
-                            }
-                            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {},
-                            Err(_) => break,
-                        }
-                    }
-                }
-            }
+            if watch_state(&socket, &stop, |value| { tx.send(BackgroundEvent::State(value)); }) { retry = 2; }
             std::thread::sleep(Duration::from_secs(retry));
             retry = (retry * 2).min(30);
         }

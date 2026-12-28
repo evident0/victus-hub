@@ -17,15 +17,33 @@ const INTERFACE: &str = "<node><interface name='io.github.evident0.VictusHub.Fra
 const KEPT: f64 = 60_000.0;
 /// Without a frame for this long, nothing is being drawn.
 const STILL: f64 = 1500.0;
+/// Longer is a loading screen, not a frame.
+const LONGEST: f64 = 1000.0;
 /// One percent of fewer frames would rest on a handful of them.
 const LEAST_FOR_LOW: usize = 500;
 /// Each slice of the graph is a tenth of a second.
 pub(super) const SLICES: usize = 100;
 const SLICE: f64 = 100.0;
 
-/// When the last frames came, in milliseconds.
-#[derive(Default)]
-pub(crate) struct FrameTimes(VecDeque<f64>);
+/// A minute at 600 FPS. Of a faster game, only the newest frames are kept.
+const MOST: usize = 36_000;
+/// Frame lengths are counted in steps of a fiftieth of a millisecond.
+const STEPS: f64 = 50.0;
+
+/// When the last frames came, in milliseconds. Each length is counted when its
+/// frame comes, and taken back when the frame is too old, so that reading does
+/// not go through the whole minute.
+pub(crate) struct FrameTimes {
+    times: VecDeque<f64>,
+    counts: Vec<u32>,
+    lengths: usize,
+}
+
+impl Default for FrameTimes {
+    fn default() -> Self { Self { times: VecDeque::new(), counts: vec![0; step(LONGEST) + 1], lengths: 0 } }
+}
+
+fn step(length: f64) -> usize { (length * STEPS).round() as usize }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Rates {
@@ -37,36 +55,66 @@ pub(crate) struct Rates {
 }
 
 impl FrameTimes {
-    pub(crate) fn add(&mut self, time: f64) { self.0.push_back(time); }
-    pub(super) fn clear(&mut self) { self.0.clear(); }
+    pub(crate) fn add(&mut self, time: f64) {
+        if self.times.len() == MOST { self.drop_oldest(); }
+        if let Some(step) = self.times.back().and_then(|before| counted(*before, time)) {
+            self.counts[step] += 1;
+            self.lengths += 1;
+        }
+        self.times.push_back(time);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.times.clear();
+        self.counts.fill(0);
+        self.lengths = 0;
+    }
+
+    fn drop_oldest(&mut self) {
+        let oldest = self.times.pop_front();
+        if let Some(step) = oldest.zip(self.times.front()).and_then(|(before, time)| counted(before, *time)) {
+            self.counts[step] -= 1;
+            self.lengths -= 1;
+        }
+    }
+
+    /// The length that 99 % of the frames do not exceed.
+    fn slow(&self) -> Option<f64> {
+        if self.lengths < LEAST_FOR_LOW { return None; }
+        let mut left = self.lengths - self.lengths * 99 / 100;
+        let step = self.counts.iter().rposition(|count| {
+            left = left.saturating_sub(*count as usize);
+            left == 0
+        })?;
+        (step > 0).then(|| step as f64 / STEPS)
+    }
 
     pub(crate) fn read(&mut self, now: f64) -> Rates {
-        while self.0.front().is_some_and(|time| *time < now - KEPT) { self.0.pop_front(); }
-        let times = self.0.make_contiguous();
-        let Some(newest) = times.last().copied().filter(|newest| times.len() > 1 && now - newest <= STILL) else { return Rates::default() };
-        let recent = &times[times.partition_point(|time| *time < newest - 1000.0)..];
-        let span = newest - recent[0];
-        let fps = (span > 0.0).then(|| (recent.len() - 1) as f64 * 1000.0 / span);
+        while self.times.front().is_some_and(|time| *time < now - KEPT) { self.drop_oldest(); }
+        let times = &self.times;
+        let Some(newest) = times.back().copied().filter(|newest| times.len() > 1 && now - newest <= STILL) else { return Rates::default() };
+        let recent = times.iter().rev().take_while(|time| **time >= newest - 1000.0);
+        let (count, first) = recent.fold((0_u32, newest), |(count, _), time| (count + 1, *time));
+        let span = newest - first;
+        let fps = (span > 0.0).then(|| f64::from(count - 1) * 1000.0 / span);
 
         let mut graph = vec![None; SLICES];
-        // Longer than a second is a loading screen, not a frame.
-        let mut lengths = Vec::with_capacity(times.len());
-        for pair in times.windows(2) {
-            let length = pair[1] - pair[0];
-            if length >= 1000.0 { continue; }
-            lengths.push(length);
-            let ago = ((newest - pair[1]) / SLICE) as usize;
-            if ago < SLICES {
-                let slice: &mut Option<f64> = &mut graph[SLICES - 1 - ago];
-                *slice = Some(slice.map_or(length, |most| most.max(length)));
-            }
+        for (time, before) in times.iter().rev().zip(times.iter().rev().skip(1)) {
+            let ago = ((newest - time) / SLICE) as usize;
+            if ago >= SLICES { break; }
+            let length = time - before;
+            if length >= LONGEST { continue; }
+            let slice: &mut Option<f64> = &mut graph[SLICES - 1 - ago];
+            *slice = Some(slice.map_or(length, |most| most.max(length)));
         }
-        let low = (lengths.len() >= LEAST_FOR_LOW).then(|| {
-            let index = lengths.len() * 99 / 100;
-            1000.0 / *lengths.select_nth_unstable_by(index, f64::total_cmp).1
-        }).filter(|low| low.is_finite());
-        Rates { fps, low, graph }
+        Rates { fps, low: self.slow().map(|length| 1000.0 / length), graph }
     }
+}
+
+/// Where the length between two frames is counted, if it is.
+fn counted(before: f64, time: f64) -> Option<usize> {
+    let length = time - before;
+    (0.0..LONGEST).contains(&length).then(|| step(length))
 }
 
 /// What the script sends each second.

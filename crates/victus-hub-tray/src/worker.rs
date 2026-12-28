@@ -1,17 +1,15 @@
 //! Blocking socket and D-Bus work stays off the StatusNotifier main loop.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use serde_json::Value;
 use victus_core::{
-    FanConfig, FanMode, config_from_value, config_to_value, fan_mode_steps, parse_status_response,
-    transact,
+    FanConfig, FanMode, config_from_value, config_to_value, fetch_state, parse_status_response,
+    transact, watch_state,
 };
 use zbus::blocking::{Connection, Proxy};
 use zbus::proxy::MethodFlags;
@@ -44,7 +42,7 @@ impl EventSender {
         Self(tx)
     }
 
-    fn send(&self, event: Event) -> bool {
+    pub fn send(&self, event: Event) -> bool {
         self.0.send(event).is_ok()
     }
 }
@@ -61,7 +59,7 @@ pub fn spawn_state_worker(
         .spawn(move || {
             let mut retry = 1_u64;
             while !stop.load(Ordering::Relaxed) {
-                if let Ok(value) = fetched_state(&socket) {
+                if let Ok(value) = fetch_state(&socket) {
                     update_state(&value, &latest, &fan, &events);
                     retry = 1;
                 } else {
@@ -69,41 +67,9 @@ pub fn spawn_state_worker(
                     retry = (retry * 2).min(30);
                     continue;
                 }
-                if let Ok(mut stream) = UnixStream::connect(&socket) {
-                    stream.set_read_timeout(Some(Duration::from_secs(1))).ok();
-                    stream.set_write_timeout(Some(Duration::from_secs(1))).ok();
-                    if stream.write_all(b"shortcut-events\n").is_ok() {
-                        let mut reader = BufReader::new(stream);
-                        let mut line = String::new();
-                        while !stop.load(Ordering::Relaxed) {
-                            match reader.read_line(&mut line) {
-                                Ok(0) => break,
-                                Ok(_) => {
-                                    if line.len() > 65_536 {
-                                        break;
-                                    }
-                                    if let Some(body) = line.strip_prefix("STATE\t") {
-                                        if let Ok(value) =
-                                            serde_json::from_str::<Value>(body.trim())
-                                        {
-                                            update_state(&value, &latest, &fan, &events);
-                                        }
-                                    } else if line.starts_with("ERR\t") {
-                                        break;
-                                    }
-                                    line.clear();
-                                }
-                                Err(error)
-                                    if matches!(
-                                        error.kind(),
-                                        std::io::ErrorKind::WouldBlock
-                                            | std::io::ErrorKind::TimedOut
-                                    ) => {}
-                                Err(_) => break,
-                            }
-                        }
-                    }
-                }
+                watch_state(&socket, &stop, |value| {
+                    update_state(&value, &latest, &fan, &events);
+                });
                 wait_before_retry(&stop, retry);
                 retry = (retry * 2).min(30);
             }
@@ -119,13 +85,6 @@ fn wait_before_retry(stop: &AtomicBool, seconds: u64) {
         }
         std::thread::sleep((deadline - now).min(Duration::from_millis(200)));
     }
-}
-
-fn fetched_state(socket: &Path) -> Result<Value, String> {
-    let body = transact(socket, "get-state", Duration::from_secs(2))
-        .and_then(|line| parse_status_response(&line))
-        .map_err(|error| error.to_string())?;
-    serde_json::from_str(&body).map_err(|_| "Daemon state was not valid".to_owned())
 }
 
 fn update_state(
@@ -213,20 +172,16 @@ pub fn spawn_hardware_worker(
                         }
                     }
                     HardwareCommand::Fan(mode) => {
-                        let current = fan.lock().expect("tray fan state").clone();
-                        let mut failed = false;
-                        for (request, config) in fan_requests(&current, mode) {
-                            if let Err(error) = transact(&socket, &request, Duration::from_secs(10))
-                                .and_then(|line| parse_status_response(&line))
-                            {
+                        let config = fan.lock().expect("tray fan state").with_mode(mode);
+                        let request = format!("fan-config\t{}", config_to_value(&config));
+                        match transact(&socket, &request, Duration::from_secs(10))
+                            .and_then(|line| parse_status_response(&line))
+                        {
+                            Ok(_) => *fan.lock().expect("tray fan state") = config,
+                            Err(error) => {
                                 eprintln!("tray fan mode: {error}");
-                                failed = true;
-                                break;
+                                restore_known_state(&latest, &fan, &events);
                             }
-                            *fan.lock().expect("tray fan state") = config;
-                        }
-                        if failed {
-                            restore_known_state(&latest, &fan, &events);
                         }
                     }
                     HardwareCommand::Shutdown => break,
@@ -244,13 +199,6 @@ fn restore_known_state(latest: &Mutex<State>, fan: &Mutex<FanConfig>, events: &E
     // fresh as the last streamed snapshot.
     state.fan_mode = FanMode::from_config(&fan.lock().expect("tray fan state").clone());
     events.send(Event::State(state));
-}
-
-fn fan_requests(start: &FanConfig, mode: FanMode) -> Vec<(String, FanConfig)> {
-    fan_mode_steps(start, mode)
-        .into_iter()
-        .map(|config| (format!("fan-config\t{}", config_to_value(&config)), config))
-        .collect()
 }
 
 fn control_ui(bus: &Connection, command: UiCommand) -> Result<(), String> {

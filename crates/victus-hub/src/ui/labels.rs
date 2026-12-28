@@ -5,25 +5,6 @@ use super::paint;
 use super::widgets;
 use crate::Model;
 
-pub(super) fn fan_mode_from_key(key: &str) -> Option<FanMode> {
-    match key {
-        "auto" => Some(FanMode::Auto),
-        "smart" => Some(FanMode::Smart),
-        "max" => Some(FanMode::Max),
-        "custom" => Some(FanMode::Custom),
-        _ => None,
-    }
-}
-
-pub(super) fn fan_mode_key(mode: FanMode) -> &'static str {
-    match mode {
-        FanMode::Auto => "auto",
-        FanMode::Smart => "smart",
-        FanMode::Max => "max",
-        FanMode::Custom => "custom",
-    }
-}
-
 pub(super) fn max_return_index(config: &FanConfig) -> u32 {
     victus_core::MAX_RETURNS.iter().position(|choice| *choice == config.max_return).unwrap_or(0) as u32
 }

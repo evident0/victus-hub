@@ -4,10 +4,11 @@ use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
 use victus_core::{
-    active_curve_drives_fans, battery_should_hold, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action, key_frames,
-    lighting_to_value, normalize_lighting_settings, step_brightness_settings, step_effect_settings, step_increment,
-    FanConfig, fan_mode_steps, profile_index, FanController, FanMode, MaxTimer, FanEnable, FanIo, HardwareAction, HubError, HubResult, LightingSettings, PowerPolicy, RgbColor,
-    ANIM_INTERVAL_MS, STATIC_INTERVAL_MS, UndervoltKind, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS,
+    active_curve_drives_fans, battery_should_hold, clamp_profile, effect_is_animated, fan_enable_mode, hardware_action,
+    key_frames, lighting_to_value, normalize_lighting_settings, profile_index, step_brightness_settings,
+    step_effect_settings, step_increment, FanConfig, FanController, FanEnable, FanIo, FanMode, HardwareAction, HubError,
+    HubResult, LightingSettings, LoopState, MaxTimer, PowerPolicy, RgbColor, UndervoltKind, ANIM_INTERVAL_MS,
+    STATIC_INTERVAL_MS, UNDERVOLT_TRIAL, UNDERVOLT_TRIAL_SECONDS,
 };
 
 use crate::binds::ProgramShortcuts;
@@ -227,10 +228,10 @@ impl<P: Platform> Runtime<P> {
         let disable_nvidia = self.nvidia_queries_disabled();
         let platform = &mut self.platform;
         let over = self.max_timer.over(&self.state.fan, now, || platform.temps(disable_nvidia).unwrap_or_default());
-        if over && let Some(config) = fan_mode_steps(&self.state.fan, FanMode::Auto).pop() {
+        if over {
             log::info!("fans return to Auto");
             // The power mode still remembers Max for the next time.
-            self.store_fan_config(config);
+            self.store_fan_config(self.state.fan.with_mode(FanMode::Auto));
         }
     }
 
@@ -248,9 +249,8 @@ impl<P: Platform> Runtime<P> {
     fn recall_fan_mode(&mut self) {
         if !self.state.fan.mode_per_profile { return; }
         let mode = self.state.fan.profile_modes[profile_index(self.profile)];
-        if mode != FanMode::from_config(&self.state.fan)
-            && let Some(config) = fan_mode_steps(&self.state.fan, mode).pop() {
-            self.store_fan_config(config);
+        if mode != FanMode::from_config(&self.state.fan) {
+            self.store_fan_config(self.state.fan.with_mode(mode));
         }
     }
 
@@ -418,7 +418,7 @@ impl<P: Platform> Runtime<P> {
         self.poll_max(now);
         let config = self.state.fan.clone();
         if !self.platform.manual_fan() && config.custom_enabled && config.manual_preset.is_none() {
-            self.fan.state.on_leave_custom();
+            self.fan.state = LoopState::default();
             self.platform.release_gpu();
             return;
         }
@@ -455,7 +455,7 @@ impl<P: Platform> Runtime<P> {
     }
 
     pub fn resume(&mut self) {
-        self.fan.state.on_suspend();
+        self.fan.state = LoopState::default();
         self.invalidate_lighting(true);
         self.suspended = false;
         self.battery_check = 0.0;
@@ -520,32 +520,8 @@ impl<P: Platform> Runtime<P> {
         }
     }
 
-    pub fn maybe_apply_power(&mut self, now: f64) {
-        if self.suspended || !self.state.power.enabled || self.state.power.reapply_seconds <= 0 {
-            return;
-        }
-        let interval = f64::from(self.state.power.reapply_seconds);
-        if self.last_power_apply != 0.0 && now - self.last_power_apply < interval {
-            return;
-        }
-        let policy = self.state.power.clone();
-        let freq = self.state.cpu_frequency;
-        if self.platform.intel_cpu() {
-            if let Err(error) = self.platform.intel_power(policy.slow_limit, policy.fast_limit) {
-                log::error!("apply power limits failed: {error}");
-            }
-        } else if let Err(error) = self.platform.ryzenadj(policy.stapm_limit, policy.fast_limit, policy.slow_limit, policy.tctl_temp) {
-            log::error!("apply power limits failed: {error}");
-        }
-        if let Some((minimum, maximum)) = freq {
-            if let Err(error) = self.platform.cpu_frequency(minimum, maximum) {
-                log::error!("cpu frequency apply failed: {error}");
-            }
-        }
-        self.last_power_apply = now;
-    }
-
-    /// Production executes this plan on the slow-I/O worker, outside this lock.
+    /// The limits to apply again if it is time. The slow-I/O worker applies them,
+    /// outside this lock.
     pub fn power_plan(&mut self, now: f64) -> Option<(PowerPolicy, Option<(i32, i32)>)> {
         if self.suspended || !self.state.power.enabled || self.state.power.reapply_seconds <= 0
             || (self.last_power_apply != 0.0 && now - self.last_power_apply < f64::from(self.state.power.reapply_seconds)) {
@@ -602,7 +578,7 @@ impl<P: Platform> Runtime<P> {
                     HardwareAction::Effect(direction) => self.step_effect(direction),
                     HardwareAction::CycleProfile => {
                         let result = if let Some(sender) = &self.profile_tx {
-                            sender.try_send(ProfileRequest::Cycle).map(|_| "profile cycle queued".into())
+                            sender.try_send(ProfileRequest::Cycle).map(|()| "profile cycle queued".into())
                                 .map_err(|_| victus_core::HubError::new("profile change already pending"))
                         } else {
                             self.set_profile((self.profile.unwrap_or(1) + 1) % 3)

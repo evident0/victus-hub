@@ -37,6 +37,7 @@ fn markdown_escaping_filters_and_caps_match_python() {
     assert!(report.contains("`hp_wmi`"));
     assert!(report.contains("keyboard-brightness 0/255"));
     assert!(!report.contains('\u{1b}'));
+    assert!(report.contains("\n← daemon: ERR\n→ daemon: keyboard-brightness"));
     assert!(report.contains("Sep 13 daemon start"));
 
     let empty = render_markdown("2026-09-13 15:30:00", &[], &[], &[], &[], None, Some(""), Some(""));

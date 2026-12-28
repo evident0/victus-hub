@@ -452,7 +452,6 @@ pub(super) fn small_button(text: &str) -> Button {
     button
 }
 
-/// The list of sensors with a check box for each, and its close button.
 /// A box beside the panel, and the button that closes it.
 pub(super) fn side_box(name: &str) -> (gtk4::Box, Button) {
     let root = gtk4::Box::new(Orientation::Vertical, 0);
@@ -473,6 +472,7 @@ pub(super) fn side_box(name: &str) -> (gtk4::Box, Button) {
     (root, close)
 }
 
+/// The list of sensors with a check box for each, and its close button.
 pub(super) fn picker(graphs: &Rc<Graphs>) -> (gtk4::Box, Button, Vec<CheckButton>) {
     let (root, close) = side_box("Graph sensors");
     let chosen = graphs.settings().sensors;

@@ -19,25 +19,6 @@ impl CpuPowerSample {
     }
 }
 
-pub fn parse_cpu_power_response(response: &str) -> HubResult<CpuPowerSample> {
-    let parts: Vec<&str> = response.trim().splitn(3, '\t').collect();
-    let tag = parts.first().copied().unwrap_or("");
-    match tag {
-        "OK" => {
-            let watts = parts.get(1).ok_or_else(|| HubError::new("missing wattage"))?;
-            let watts = watts.parse::<f64>().map_err(|_| HubError::new("invalid wattage"))?;
-            let source = parts.get(2).copied().unwrap_or("victus-hubd RAPL").to_owned();
-            Ok(CpuPowerSample::Watts { watts, source })
-        }
-        "SAMPLING" => Ok(CpuPowerSample::Sampling {
-            source: parts.get(1).copied().unwrap_or("victus-hubd RAPL").to_owned(),
-        }),
-        "ERR" => Err(HubError::new(parts.get(1).copied().unwrap_or("daemon error"))),
-        "" => Err(HubError::new("empty response")),
-        other => Err(HubError::new(format!("unexpected response: {other}"))),
-    }
-}
-
 pub fn format_status(ok: bool, message: &str) -> String {
     if ok { format!("OK\t{message}\n") } else { format!("ERR\t{message}\n") }
 }

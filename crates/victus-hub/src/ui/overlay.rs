@@ -14,15 +14,15 @@ use gtk4::prelude::*;
 use gtk4::{Align, Button, Label, Orientation, ProgressBar};
 use serde_json::Value;
 use victus_core::{
-    config_from_value, config_to_value, fan_mode_steps, parse_sensors_response, parse_status_response, transact, FanConfig,
+    config_from_value, config_to_value, parse_sensors_response, parse_status_response, transact, FanConfig,
     FanMode, SensorSnapshot, DEFAULT_SOCKET, HOME_PAGE_KEYS, PROFILE_WARNING,
 };
 
 use super::frames::FrameCounter;
-use super::kwin::Script;
 use super::graphs::{picker, small_button, GraphSettings, Graphs};
+use super::kwin::Script;
+use super::labels::{accent_rgb, mode_name};
 use super::paint;
-use super::labels::{accent_rgb, fan_mode_from_key, mode_name};
 use super::readings::{temp_text, vital_detail};
 use super::readout::{settings_path, Settings, Spot};
 use super::readout_choices::Choices;
@@ -47,8 +47,7 @@ pub enum Place {
 type Attach = dyn Fn(&gtk4::ApplicationWindow, &Place) -> Result<(), String>;
 
 /// What this process has on screen. The panel comes and goes with the key, and
-/// the readout and the graphs stay while they are
-/// pinned.
+/// the readout and the graphs stay while they are pinned.
 struct Overlay {
     app: libadwaita::Application,
     socket: PathBuf,
@@ -67,9 +66,9 @@ struct Overlay {
 }
 
 /// Open the panel, or close the one that is open. With `--readout`, show only
-/// what is pinned, which is what the tray runs at login. With
-/// `--quit`, close everything. `attach` puts a window above all others, and
-/// moves one that is already there.
+/// what is pinned, which is what the tray runs at login. With `--quit`, close
+/// everything. `attach` puts a window above all others, and moves one that is
+/// already there.
 pub fn run(attach: impl Fn(&gtk4::ApplicationWindow, &Place) -> Result<(), String> + 'static) -> Result<(), String> {
     match std::env::args().nth(1).as_deref() {
         Some("--readout") if !Settings::load(&settings_path()).pinned && !GraphSettings::load(&settings_path()).is_shown_at_login() => return Ok(()),
@@ -518,7 +517,7 @@ impl Panel {
     pub(super) fn show_state(&self, state: &Value) {
         if let Some(modes) = state.pointer("/capabilities/fan_modes").and_then(Value::as_array).filter(|modes| !modes.is_empty()) {
             for (mode, button) in &self.fans {
-                button.set_visible(modes.iter().filter_map(Value::as_str).filter_map(fan_mode_from_key).any(|offered| offered == *mode));
+                button.set_visible(modes.iter().filter_map(Value::as_str).filter_map(FanMode::from_key).any(|offered| offered == *mode));
             }
         }
         *self.fan.borrow_mut() = config_from_value(state.get("fan").unwrap_or(&Value::Null));
@@ -633,7 +632,7 @@ impl Panel {
     }
 
     fn choose_fan(self: &Rc<Self>, mode: FanMode) {
-        let Some(config) = fan_mode_steps(&self.fan.borrow(), mode).pop() else { return };
+        let config = self.fan.borrow().with_mode(mode);
         let buttons = self.fans.iter().map(|(_, button)| button.clone()).collect();
         self.send(format!("fan-config\t{}", config_to_value(&config)), Duration::from_secs(10), buttons);
     }

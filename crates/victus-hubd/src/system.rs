@@ -13,11 +13,12 @@ use victus_core::{
     SensorSnapshot, PROFILE_KEYS, PROFILE_LABELS, PROFILE_WARNING,
 };
 use victus_hw::{
-    amd_or_nouveau_temp_c, apply_limits, apply_ryzenadj, apply_undervolt, cpu_temp_c, detect_capabilities, dgpu_suspended,
-    find_executable, find_hwmon, gpu_can_sleep, intel_power_limits, keyboard_led_names, keyboard_zone_count, manual_fan_supported,
-    note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv, read_pwm_percent, read_smi_line, read_text, smi_due,
-    write_gpu_mux, write_led_color, write_pwm, write_pwm_enable, write_sysfs, GpuClients, Nvml, NvidiaFields, NvidiaWanted, PathBufRef, PerKeyKeyboard, RaplSampler,
-    SensorSampler, SmiBackoff,
+    amd_or_nouveau_temp_c, apply_limits, apply_ryzenadj, apply_undervolt, cpu_temp_c, detect_capabilities,
+    dgpu_suspended, find_executable, find_hwmon, gpu_can_sleep, intel_power_limits, keyboard_led_names,
+    keyboard_zone_count, manual_fan_supported, note_smi_failures, nvidia_hwmon_temp_c, nvml_may_close, parse_smi_csv,
+    read_pwm_percent, read_smi_line, read_text, smi_due, write_gpu_mux, write_led_color, write_pwm, write_pwm_enable,
+    write_sysfs, GpuClients, NvidiaFields, NvidiaWanted, Nvml, PathBufRef, PerKeyKeyboard, RaplSampler, SensorSampler,
+    SmiBackoff,
 };
 
 use crate::platform::Platform;
@@ -432,7 +433,7 @@ impl Platform for SysPlatform {
         Ok(warning)
     }
     fn ac_online(&self) -> Option<bool> {
-        ac_online(&self.power_supply)
+        victus_hw::ac_online(&self.power_supply)
     }
     fn sensors(&mut self, keys: &[String], disable_nvidia: bool) -> SensorSnapshot {
         if let Some(monitor) = &self.gpu_monitor { monitor.display(keys); }
@@ -464,7 +465,7 @@ impl Platform for SysPlatform {
         );
         if wants("battery") {
             snap.battery_pct = victus_hw::read_battery_percent(&self.power_supply).map(f64::from);
-            snap.plugged_in = ac_online(&self.power_supply);
+            snap.plugged_in = victus_hw::ac_online(&self.power_supply);
         }
         snap
     }
@@ -619,40 +620,6 @@ pub fn relevant_host_properties(path: &str, parameters: &gio::glib::Variant) -> 
         return changed.contains_key(property) || invalidated.iter().any(|key| key == property);
     }
     false
-}
-
-pub fn ac_online(power_supply: &Path) -> Option<bool> {
-    let entries = std::fs::read_dir(power_supply).ok()?;
-    let mut saw_mains = false;
-    let mut any_online = false;
-    let mut paths = Vec::new();
-    for entry in entries.flatten() {
-        paths.push(entry.path());
-    }
-    for path in &paths {
-        let kind = read_text(&path.join("type")).unwrap_or_default();
-        if !matches!(kind.as_str(), "Mains" | "ADP" | "USB") {
-            continue;
-        }
-        saw_mains = true;
-        if read_text(&path.join("online")).as_deref() == Some("1") {
-            any_online = true;
-        }
-    }
-    if saw_mains {
-        return Some(any_online);
-    }
-    for path in &paths {
-        if read_text(&path.join("type")).as_deref() != Some("Battery") {
-            continue;
-        }
-        return match read_text(&path.join("status")).unwrap_or_default().to_ascii_lowercase().as_str() {
-            "discharging" => Some(false),
-            "charging" | "full" | "not charging" => Some(true),
-            _ => None,
-        };
-    }
-    None
 }
 
 pub fn find_nvidia_runtime(pci_devices: &Path) -> Option<PathBuf> {

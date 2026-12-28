@@ -76,3 +76,11 @@ fn several_home_configs_are_left_alone() {
     write_config(&root.join("home/bob"));
     assert_eq!(desktop_config_dir(None, None, &root.join("home")), None);
 }
+
+#[test]
+fn limits_that_ryzenadj_refuses_do_not_stop_the_import() {
+    let text = "[powerLimits]\nenabled=true\nstapm=120000\nfast=115000\nslow=45000\ntctlTemp=100\n";
+    let power = migrated_state(text, None, false).unwrap().power;
+    assert!(crate::validate_ryzenadj(power.stapm_limit, power.fast_limit, power.slow_limit, power.tctl_temp).is_ok());
+    assert_eq!((power.stapm_limit, power.slow_limit, power.tctl_temp), (100_000, 45_000, 95));
+}

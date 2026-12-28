@@ -154,3 +154,40 @@ fn mirror_writes_daemon_policy_without_dropping_unrelated_keys() {
     assert!(!intel_text.contains("stapm="));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn shortcut_and_undervolt_replace_only_their_own_section() {
+    let dir = victus_core::offline_scratch("persist-shortcut");
+    let conf = dir.join("victus-hub.conf");
+    let text = "[General]\nheight=680\n\n[intelUndervolt]\ncore=-100\ncache=-50\n\n[programshortcut]\nenabled=true\nkey=149\nmods=\n\n[window]\nwidth=460\n";
+    std::fs::write(&conf, text).unwrap();
+    remember_undervolt(false, &conf, -30, -20).unwrap();
+    remember_shortcut(false, &conf, &[29, 42], 24).unwrap();
+    let saved = std::fs::read_to_string(&conf).unwrap();
+    let expected = text.replace("-100", "-30").replace("-50", "-20").replace("key=149", "key=24").replace("mods=", "mods=29,42");
+    assert_eq!(saved, expected);
+    assert_eq!(crate::undervolt_from_conf(&saved), (-30, -20));
+    assert_eq!(crate::program_shortcut_from_conf(&saved), (vec![29, 42], 24));
+    // Saving again changes nothing: the file must not grow.
+    remember_undervolt(false, &conf, -30, -20).unwrap();
+    remember_shortcut(false, &conf, &[29, 42], 24).unwrap();
+    assert_eq!(std::fs::read_to_string(&conf).unwrap(), saved);
+    remember_shortcut(false, &conf, &[], 0).unwrap();
+    assert_eq!(crate::program_shortcut_from_conf(&std::fs::read_to_string(&conf).unwrap()), (Vec::new(), 0));
+
+    let new = dir.join("new/victus-hub.conf");
+    remember_shortcut(false, &new, &[], 0).unwrap();
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "[programShortcut]\nenabled=false\nkey=0\nmods=\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_not_overwritten() {
+    let dir = victus_core::offline_scratch("persist-unreadable");
+    let conf = dir.join("victus-hub.conf");
+    let bytes = b"[window]\nname=\xff\xfe\n";
+    std::fs::write(&conf, bytes).unwrap();
+    assert!(remember_overlay(false, &conf, true).unwrap_err().starts_with("Could not save overlay setting"));
+    assert_eq!(std::fs::read(&conf).unwrap(), bytes);
+    let _ = std::fs::remove_dir_all(&dir);
+}

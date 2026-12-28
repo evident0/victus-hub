@@ -24,6 +24,8 @@
   -barlevel-height: 4px;
   -barlevel-background-color: #313131;
   -barlevel-active-background-color: #3f8cff;
+  -barlevel-overdrive-color: #3f8cff;
+  -barlevel-overdrive-separator-width: 0px;
 }
 .victus-hub-eco .victus-hub-bar { -barlevel-active-background-color: #2fbf8f; }
 .victus-hub-performance .victus-hub-bar { -barlevel-active-background-color: #e2572c; }
