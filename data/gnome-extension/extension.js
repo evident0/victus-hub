@@ -57,7 +57,7 @@ class Vital {
 
 /** One opening of the overlay. It is built anew each time. */
 class Overlay {
-    constructor(sampler, graphs, readout, readoutChanged, closed) {
+    constructor(sampler, graphs, readout, readoutChanged, sideChanged, closed) {
         this._sampler = sampler;
         this._graphs = graphs;
         // The box beside the panel, and which one it is.
@@ -66,12 +66,14 @@ class Overlay {
         this._choices = null;
         this._readout = readout;
         this._readoutChanged = readoutChanged;
+        this._sideChanged = sideChanged;
         this._closed = closed;
         this._cancellable = new Gio.Cancellable();
         this._fan = null;
         this._retryId = 0;
 
         const monitor = Main.layoutManager.focusMonitor ?? Main.layoutManager.primaryMonitor;
+        this._monitor = monitor;
         // Dims the monitor, and a click on it closes the panel.
         this._space = new St.Widget({
             style_class: 'victus-hub-space',
@@ -87,7 +89,7 @@ class Overlay {
         this._buildPanel();
         this._space.connect('button-press-event', (_actor, event) => {
             const target = global.stage.get_event_actor(event);
-            if (this._panel.contains(target) || this._side?.contains(target) || this._graphs.contains(target))
+            if (this._panel.contains(target) || this._layer.contains(target))
                 return Clutter.EVENT_PROPAGATE;
             this.close();
             return Clutter.EVENT_STOP;
@@ -132,9 +134,13 @@ class Overlay {
         this._closed();
     }
 
-    /** Stay above a readout that was just added. */
-    raise() {
-        this._space.get_parent().set_child_above_sibling(this._space, null);
+    /** Take a readout into the overlay, where the mouse can move it. */
+    hold(readout) {
+        const boxes = () => [this._panel, this._side].filter(box => box).map(box => {
+            const {x1, y1, x2, y2} = box.get_allocation_box();
+            return [x1, y1, x2 - x1, y2 - y1];
+        });
+        readout.enter(this._layer, this._monitor, boxes, place => this._setReadout(place));
     }
 
     _buildPanel() {
@@ -231,6 +237,7 @@ class Overlay {
         this._sideName = name;
         this._layer.add_child(actor);
         actor.set_position(Math.max(0, this._panel.x - actor.width - 12), this._panel.y);
+        this._sideChanged();
     }
 
     /** Returns what was open. */
@@ -240,12 +247,15 @@ class Overlay {
         this._side = null;
         this._sideName = '';
         this._choices = null;
+        if (name)
+            this._sideChanged();
         return name;
     }
 
     _buildReadout() {
         const head = new St.BoxLayout({style_class: 'victus-hub-section'});
-        head.add_child(label('Pinned readout', 'victus-hub-sub', {x_expand: true}));
+        this._readoutTitle = label('', 'victus-hub-sub', {x_expand: true});
+        head.add_child(this._readoutTitle);
         this._customize = new St.Button({label: 'Customize', style_class: 'victus-hub-small', can_focus: true});
         this._customize.connect('clicked', () => this._toggleChoices());
         head.add_child(this._customize);
@@ -269,6 +279,7 @@ class Overlay {
     _markReadout() {
         const {pinned, corner} = this._readout;
         mark(this._corners, pinned ? corner : 'off');
+        this._readoutTitle.text = pinned ? 'Pinned readout · drag to move' : 'Pinned readout';
         this._choices?.mark(this._readout);
         this._customize.opacity = pinned ? 255 : 0;
         this._customize.reactive = pinned;
@@ -405,9 +416,12 @@ export default class VictusHubExtension extends Extension {
         this._overlay = new Overlay(this._sampler, this._graphs, Settings.load(), readout => {
             this._showReadout(readout);
             return Settings.save(readout);
-        }, () => {
+        }, () => this._readout?.arrange(), () => {
+            this._readout?.leave();
             this._overlay = null;
         });
+        if (this._readout)
+            this._overlay.hold(this._readout);
     }
 
     _showReadout(settings) {
@@ -415,7 +429,7 @@ export default class VictusHubExtension extends Extension {
             this._readout.apply(settings);
         } else if (settings.pinned) {
             this._readout = new Readout(settings, this._sampler);
-            this._overlay?.raise();
+            this._overlay?.hold(this._readout);
         } else if (this._readout) {
             this._readout.destroy();
             this._readout = null;

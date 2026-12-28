@@ -10,7 +10,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {SENSORS} from './sensors.js';
 import * as Settings from './settings.js';
-import {addAbove, checkBox, column, label, removeAbove, sideBox} from './widgets.js';
+import {addAbove, checkBox, column, label, onDrag, removeAbove, scale, sideBox} from './widgets.js';
 
 const SAMPLES = 500;
 const LEAST_WIDTH = 260;
@@ -18,7 +18,6 @@ const LEAST_HEIGHT = 40;
 /** Between two graphs, in milliseconds. At least one picture of a 60 Hz monitor. */
 const APART = 17;
 
-const scale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 const clamp = (value, least, most) => Math.max(least, Math.min(value, Math.max(least, most)));
 
 /** Same drawing as `sensor_chart` in Victus Hub. */
@@ -183,42 +182,6 @@ class Graph {
     }
 }
 
-/** Call `move` with the distance while an actor is dragged, and then `done`. */
-function onDrag(actor, begin, move, done) {
-    let from = null;
-    let grab = null;
-    const end = () => {
-        grab?.dismiss();
-        grab = null;
-        from = null;
-    };
-    actor.connect('button-press-event', (_actor, event) => {
-        if (event.get_button() !== Clutter.BUTTON_PRIMARY || grab)
-            return Clutter.EVENT_PROPAGATE;
-        from = event.get_coords();
-        grab = global.stage.grab(actor);
-        begin();
-        return Clutter.EVENT_STOP;
-    });
-    actor.connect('motion-event', (_actor, event) => {
-        if (!grab)
-            return Clutter.EVENT_PROPAGATE;
-        const [x, y] = event.get_coords();
-        move((x - from[0]) / scale(), (y - from[1]) / scale());
-        return Clutter.EVENT_STOP;
-    });
-    actor.connect('button-release-event', () => {
-        if (!grab)
-            return Clutter.EVENT_PROPAGATE;
-        end();
-        done();
-        return Clutter.EVENT_STOP;
-    });
-    // The overlay can be closed with a key in the middle of a drag.
-    actor.connect('notify::mapped', end);
-    actor.connect('destroy', end);
-}
-
 export class Graphs {
     constructor(sampler) {
         this._sampler = sampler;
@@ -314,10 +277,6 @@ export class Graphs {
             this.open();
         }
         this._save();
-    }
-
-    contains(actor) {
-        return this._window?.contains(actor) ?? false;
     }
 
     _build() {

@@ -1,6 +1,6 @@
 // The pinned readout: small numbers that stay while other apps are used.
-// Nothing in it can be clicked. victus-hub-overlay draws the same in
-// readout_view.rs.
+// Clicks go through it, and the mouse moves it only in the open overlay.
+// victus-hub-overlay draws the same in readout_view.rs.
 
 import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
@@ -12,10 +12,13 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {FrameCounter, SLICES} from './fps.js';
+import {beside, drag, LEAST, place} from './place.js';
 import * as Settings from './settings.js';
-import {addAbove, checkBox, column, label, mark, removeAbove, segment, sideBox} from './widgets.js';
+import {addAbove, checkBox, column, label, mark, onDrag, removeAbove, scale, segment, sideBox} from './widgets.js';
 
 const SECONDS = 2;
+/** Around the readout. */
+const MARGIN = 12;
 
 const TEXT = [0xed, 0xed, 0xed];
 const QUIET = [0xc4, 0xc4, 0xc4];
@@ -36,7 +39,6 @@ const SMALL = [10.5, Pango.Weight.SEMIBOLD];
 const ROOMS = {CPU: '00°', GPU: '00°', FAN: '0000 · 0000', RAM: '00.0', VRAM: '00.0', BAT: '00%'};
 const DETAIL_ROOMS = ['0.0 GHz', '000 W', '00%'];
 
-const scale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 const whole = value => value === null ? '—' : `${Math.round(value)}`;
 /** The time a frame takes at this rate. */
 const frameTime = ({fps}) => fps === null ? '—' : (1000 / fps).toFixed(1);
@@ -296,16 +298,27 @@ export class Readout {
         this._shown = '';
         this._fontName = '';
         this._widths = new Map();
+        // The open overlay, and where the readout is while it is dragged.
+        this._panel = null;
+        this._dragged = null;
+        this._outline = null;
+        this._monitor = Main.layoutManager.primaryMonitor;
         // Not reactive, so clicks go to what is behind it.
-        this._area = new St.Widget({layout_manager: new Clutter.BinLayout()});
-        this._canvas = new St.DrawingArea({style_class: 'victus-hub-readout', x_expand: true, y_expand: true});
+        this._area = new St.Widget();
+        this._canvas = new St.DrawingArea();
         this._canvas.connect('repaint', () => this._draw());
         this._area.add_child(this._canvas);
+        this._makeMovable();
         this._measure = new Cairo.Context(new Cairo.ImageSurface(Cairo.Format.A8, 1, 1));
 
         addAbove(this._area);
         this._placeId = global.display.connect('workareas-changed', () => this._place());
-        this._place();
+        this._monitorsId = Main.layoutManager.connect('monitors-changed', () => {
+            // The open overlay keeps its place too.
+            if (!this._panel)
+                this._monitor = Main.layoutManager.primaryMonitor;
+            this._place();
+        });
         this.apply(settings);
         this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
             this._refresh();
@@ -318,6 +331,9 @@ export class Readout {
         GLib.source_remove(this._timerId);
         this._frames?.destroy();
         global.display.disconnect(this._placeId);
+        Main.layoutManager.disconnect(this._monitorsId);
+        this._showOutline(null);
+        this._canvas.destroy();
         removeAbove(this._area);
         this._area.destroy();
         this._measure.$dispose();
@@ -325,10 +341,7 @@ export class Readout {
 
     apply(settings) {
         this._settings = settings;
-        const {corner, show} = settings;
-        const {START, CENTER, END} = Clutter.ActorAlign;
-        this._canvas.x_align = corner.endsWith('right') ? END : corner.endsWith('left') ? START : CENTER;
-        this._canvas.y_align = corner.startsWith('bottom') ? END : START;
+        const {show} = settings;
         const keys = Settings.sensorKeys(show);
         if (keys.length > 0) {
             this._sampler.set(this, keys, SECONDS, sensors => {
@@ -348,16 +361,106 @@ export class Readout {
             this._frames ??= new FrameCounter();
         }
         this._refresh();
+        this._place();
     }
 
-    /** Beside the top bar and docks, not under them. */
-    _place() {
-        const index = Main.layoutManager.primaryIndex;
-        if (index < 0)
+    /**
+     * The overlay opened, and `layer` covers its monitor. `boxes` tells what
+     * the readout must not cover, and `moved` gets its new place.
+     */
+    enter(layer, monitor, boxes, moved) {
+        this._panel = {layer, boxes, moved};
+        this._monitor = monitor;
+        this._area.remove_child(this._canvas);
+        layer.add_child(this._canvas);
+        this._canvas.reactive = true;
+        this._place();
+    }
+
+    /** The overlay is closing. */
+    leave() {
+        if (!this._panel)
             return;
-        const {x, y, width, height} = Main.layoutManager.getWorkAreaForMonitor(index);
+        this._dragged = null;
+        this._canvas.reactive = false;
+        this._panel.layer.remove_child(this._canvas);
+        this._panel = null;
+        this._showOutline(null);
+        this._area.add_child(this._canvas);
+        if (!Main.layoutManager.monitors.includes(this._monitor))
+            this._monitor = Main.layoutManager.primaryMonitor;
+        this._place();
+    }
+
+    /** Place it again, as something beside it changed. */
+    arrange() {
+        this._place();
+    }
+
+    /** The size with the margin, the monitor, and what bars and docks leave of it. */
+    _space() {
+        const factor = scale();
+        const {x, y, width, height, index} = this._monitor;
+        const free = Main.layoutManager.getWorkAreaForMonitor(index);
+        const whole = numbers => numbers.map(number => Math.round(number / factor));
+        return [
+            [this._canvas.width, this._canvas.height].map(length => Math.ceil(length / factor) + 2 * MARGIN),
+            whole([width, height]),
+            whole([free.x - x, free.y - y, free.width, free.height]),
+        ];
+    }
+
+    _shownAt() {
+        if (this._dragged)
+            return this._dragged.at;
+        const [size, monitor, area] = this._space();
+        const at = place(this._settings, size, monitor, area);
+        // To know where the panel is, GNOME has to lay it out at once, which
+        // takes longer than everything else here. It is always on the right.
+        const near = this._panel && at[0] + size[0] > monitor[0] / 2;
+        return near ? beside(at, size, this._panel.boxes().map(box => box.map(length => length / scale()))) : at;
+    }
+
+    _place() {
+        if (!this._monitor)
+            return;
+        const {x, y, width, height} = this._monitor;
         this._area.set_position(x, y);
         this._area.set_size(width, height);
+        this._canvas.set_position(...this._shownAt().map(length => Math.round((length + MARGIN) * scale())));
+    }
+
+    /** Shows the place at an edge that is close, or nothing for null. */
+    _showOutline(at) {
+        if (!at) {
+            this._outline?.destroy();
+            this._outline = null;
+            return;
+        }
+        if (!this._outline) {
+            this._outline = new St.Widget({style_class: 'victus-hub-outline'});
+            this._panel.layer.insert_child_below(this._outline, this._canvas);
+        }
+        // Around the readout, and not under its edge.
+        this._outline.set_position(...at.map(length => (length + MARGIN - 2) * scale()));
+        this._outline.set_size(this._canvas.width + 4 * scale(), this._canvas.height + 4 * scale());
+    }
+
+    _makeMovable() {
+        let start;
+        onDrag(this._canvas, () => (start = this._shownAt()), (right, down) => {
+            if (!this._dragged && Math.max(Math.abs(right), Math.abs(down)) < LEAST)
+                return;
+            this._dragged = drag(start, [right, down], ...this._space());
+            this._place();
+            this._showOutline(this._dragged.outline);
+        }, () => {
+            const dragged = this._dragged;
+            this._dragged = null;
+            this._showOutline(null);
+            if (dragged)
+                this._panel.moved({corner: dragged.corner, x: dragged.at[0], y: dragged.at[1]});
+        });
     }
 
     /** Draw again if anything on the screen changes. */
@@ -386,6 +489,7 @@ export class Readout {
         this._canvas.set_size(...content.area.map(length => Math.ceil(length * content.scale)));
         this._canvas.visible = content.area[0] > 0;
         this._canvas.queue_repaint();
+        this._place();
     }
 
     _draw() {

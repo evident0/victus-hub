@@ -5,7 +5,7 @@ fn settings_survive_saving_and_ignore_what_is_unknown() {
     let root = victus_core::offline_scratch("readout");
     let path = root.join("victus-hub/overlay.conf");
     assert_eq!(Settings::load(&path), Settings::default());
-    for spot in Spot::ALL {
+    for spot in Spot::EDGES.into_iter().map(|(spot, _)| spot).chain([Spot::At(0, 0), Spot::At(1200, 37)]) {
         for (layout, size) in Layout::ALL.into_iter().zip([TextSize::Small, TextSize::Large]) {
             let settings = Settings { pinned: true, spot, background: 25, layout, size, show: Items::of(&[Item::Low, Item::Vram]) };
             settings.save(&path).unwrap();
@@ -18,6 +18,8 @@ fn settings_survive_saving_and_ignore_what_is_unknown() {
     assert_eq!(Settings::load(&path), Settings::default());
     std::fs::write(&path, "[readout]\npinned=true\ncorner=top-right\nbackground=50\n").unwrap();
     assert_eq!(Settings::load(&path), Settings { pinned: true, spot: Spot::TopRight, background: 50, ..Settings::default() }, "settings of version 2.2.1");
+    std::fs::write(&path, "[readout]\ncorner=free\nx=12\n").unwrap();
+    assert_eq!(Settings::load(&path), Settings::default(), "half a place");
     std::fs::write(&path, "not a settings file").unwrap();
     assert_eq!(Settings::load(&path), Settings::default());
     let _ = std::fs::remove_dir_all(root);

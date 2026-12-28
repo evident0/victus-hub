@@ -38,7 +38,7 @@ fn attach(window: &gtk4::ApplicationWindow, place: &Place) -> Result<(), String>
             window.set_exclusive_zone(-1);
             [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom].map(|edge| (edge, true))
         }
-        Place::Graphs { x, y, monitor } => {
+        Place::At { x, y, monitor } => {
             window.set_keyboard_mode(KeyboardMode::None);
             // Counted from the monitor's edge, as in the panel's window.
             window.set_exclusive_zone(-1);
@@ -47,15 +47,14 @@ fn attach(window: &gtk4::ApplicationWindow, place: &Place) -> Result<(), String>
             window.set_margin(Edge::Top, *y);
             [(Edge::Left, true), (Edge::Right, false), (Edge::Top, true), (Edge::Bottom, false)]
         }
-        // Without an edge to the left or right, it is in the middle.
-        Place::Readout(spot) => {
+        // Without an edge on either side, it is in the middle.
+        Place::Edge { across, down, monitor } => {
             window.set_keyboard_mode(KeyboardMode::None);
-            [
-                (Edge::Left, spot.is_left()),
-                (Edge::Right, spot.is_right()),
-                (Edge::Top, !spot.is_bottom()),
-                (Edge::Bottom, spot.is_bottom()),
-            ]
+            window.set_exclusive_zone(0);
+            window.set_monitor(monitor.as_ref());
+            window.set_margin(Edge::Left, 0);
+            window.set_margin(Edge::Top, 0);
+            [(Edge::Left, *across < 0), (Edge::Right, *across > 0), (Edge::Top, *down < 0), (Edge::Bottom, *down > 0)]
         }
     };
     for (edge, anchored) in edges {

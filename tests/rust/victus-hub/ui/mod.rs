@@ -762,6 +762,8 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     assert!(strip.content_size().1 > strip.content_size().0 / 2, "a card is not a strip");
     strip.apply(readout::Settings { show: readout::Items::of(&[]), ..start });
     assert_eq!(strip.content_size(), (0, 0));
+    strip.apply(start);
+    verify_moving_the_readout(&panel, &strip, &chosen, &wait);
     strip.window.destroy();
 
     let conf = scratch.join("overlay.conf");
@@ -793,6 +795,35 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     assert!(graphs::GraphSettings::load(&conf).shown, "closing the panel closed the graphs for good");
     window.destroy();
     let _ = std::fs::remove_dir_all(scratch);
+}
+
+fn verify_moving_the_readout(
+    panel: &std::rc::Rc<overlay::Panel>, readout: &readout_view::Readout, chosen: &std::cell::Cell<readout::Settings>, wait: &dyn Fn(&dyn Fn() -> bool),
+) {
+    use readout::Spot;
+    panel.spots[1].emit_clicked();
+    let holder = panel.hold_readout(|| None);
+    readout.window.set_child(None::<&gtk4::Widget>);
+    holder.hold(&readout.area, Spot::TopLeft);
+    let layer = readout.area.parent().expect("the panel's window");
+    let at = || {
+        let bounds = readout.area.compute_bounds(&layer).expect("a place");
+        (bounds.x() as i32 - 12, bounds.y() as i32 - 12)
+    };
+    wait(&|| readout.area.width() > 1);
+    assert_eq!(at(), (0, 0));
+    holder.drag_by((2.0, 1.0));
+    assert_eq!(chosen.get().spot, Spot::TopLeft, "a click moved the readout");
+    holder.drag_by((0.0, 60.0));
+    assert_eq!(chosen.get().spot, Spot::At(0, 60));
+    assert!(panel.spots.iter().all(|button| !button.has_css_class("on")), "a button for a place without one");
+    wait(&|| at() == (0, 60));
+    holder.drag_by((10.0, -45.0));
+    assert_eq!(chosen.get().spot, Spot::TopLeft, "it did not snap");
+    assert!(panel.spots[1].has_css_class("on"));
+    wait(&|| at() == (0, 0));
+    holder.release();
+    assert!(readout.area.parent().is_none());
 }
 
 fn verify_declined_extension(session: &std::rc::Rc<Session>) {

@@ -4,10 +4,12 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {EDGES, FREE} from './place.js';
 import {SENSORS} from './sensors.js';
 
 Gio._promisify(Gio.File.prototype, 'replace_contents_bytes_async', 'replace_contents_finish');
 
+/** The places with a button. */
 export const CORNERS = [
     ['top-left', '↖', 'Top left'],
     ['top', '↑', 'Top'],
@@ -90,10 +92,17 @@ export function load() {
     const file = open();
     const choice = (key, choices, fallback) =>
         read(() => file.get_string(READOUT, key), value => choices.some(([name]) => name === value), fallback);
+    const number = key => read(() => file.get_integer(READOUT, key), () => true, null);
+    // A place of its own needs both numbers.
+    const [x, y] = [number('x'), number('y')];
+    const corner = read(() => file.get_string(READOUT, 'corner'),
+        value => value in EDGES || (value === FREE && x !== null && y !== null), 'top-left');
     const show = read(() => file.get_string(READOUT, 'show').split(','), () => true, USUAL_ITEMS);
     return {
         pinned: read(() => file.get_boolean(READOUT, 'pinned'), () => true, false),
-        corner: choice('corner', CORNERS, 'top-left'),
+        corner,
+        x: x ?? 0,
+        y: y ?? 0,
         background: read(() => file.get_integer(READOUT, 'background'), value => BACKGROUNDS.includes(value), 75),
         layout: choice('layout', LAYOUTS, 'card'),
         size: choice('size', SIZES, 'medium'),
@@ -102,10 +111,14 @@ export function load() {
 }
 
 /** Resolves once it is on the disk. */
-export function save({pinned, corner, background, layout, size, show}) {
+export function save({pinned, corner, x, y, background, layout, size, show}) {
     const file = open();
     file.set_boolean(READOUT, 'pinned', pinned);
     file.set_string(READOUT, 'corner', corner);
+    if (corner === FREE) {
+        file.set_integer(READOUT, 'x', x);
+        file.set_integer(READOUT, 'y', y);
+    }
     file.set_integer(READOUT, 'background', background);
     file.set_string(READOUT, 'layout', layout);
     file.set_string(READOUT, 'size', size);

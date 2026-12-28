@@ -44,7 +44,7 @@
   padding: 7px 8px;
 }
 .victus-hub-open:hover, .victus-hub-open:focus { background-color: #343434; }
-.victus-hub-readout { margin: 12px; }
+.victus-hub-outline { border: 2px solid rgba(255, 255, 255, 0.45); border-radius: 14px; }
 .victus-hub-choices-title { margin: 10px 0 6px; }
 .victus-hub-graphs, .victus-hub-picker {
   background-color: rgba(22, 22, 22, 0.95);

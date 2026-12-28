@@ -268,8 +268,14 @@ Escape, or click beside the panel to close it. It is off by default.
 
 **Pinned readout** in the panel keeps small numbers at the edge you choose. It
 stays after the panel is closed and after the next login. Clicks and keys go to
-the app behind it, so press Shift + F2 to change or unpin it. **Customize** has
-the rest:
+the app behind it, so press Shift + F2 to move, change or unpin it.
+
+While the panel is open, drag the readout anywhere on that monitor. It snaps to
+the corners and to the middle of each edge, where it also stays when its size
+changes. If the panel would cover its place, it waits beside the panel until that
+is closed.
+
+**Customize** has the rest:
 
 - **Layout** — a card with a big frame rate, or one slim line. Each has three
   sizes and as much background as you like.

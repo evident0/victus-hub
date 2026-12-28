@@ -24,6 +24,7 @@ pub mod overlay;
 mod overlay_setting;
 pub mod readout;
 mod readout_choices;
+pub(crate) mod readout_place;
 mod readout_view;
 mod readings;
 mod sampler;
