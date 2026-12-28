@@ -970,7 +970,10 @@ if manifest is None:
     sys.exit('cargo stub expected --manifest-path')
 release = (target if target is not None else manifest.parent / 'target') / 'release'
 release.mkdir(parents=True, exist_ok=True)
-for name in ('victus-hub', 'victus-hub-tray', 'victus-hubd', 'victus-hubctl'):
+names = ['victus-hub', 'victus-hub-tray', 'victus-hubd', 'victus-hubctl']
+if 'victus-hub/layer-shell' in args:
+    names.append('victus-hub-overlay')
+for name in names:
     binary = release / name
     binary.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_LOG"\nexit 0\n')
     binary.chmod(0o755)
@@ -1009,6 +1012,7 @@ impl App {
             ("chown", "exit 0"),
             ("systemctl", "printf \"systemctl %s\\n\" \"$*\" >> \"$TEST_LOG\""),
             ("update-desktop-database", "exit 0"),
+            ("pkg-config", "exit \"${TEST_LAYER_SHELL_EXIT:-0}\""),
         ] {
             harness.command(name, body);
         }
@@ -1127,6 +1131,27 @@ fn success_installs_isolated_service_and_launcher() {
 }
 
 #[test]
+fn the_overlay_is_installed_only_with_the_layer_shell_library() {
+    let mut harness = App::new();
+    let program = harness.root.join("opt/victus-hub-app/current/bin/victus-hub-overlay");
+    let launcher = harness.root.join("usr/local/bin/victus-hub-overlay");
+    let result = harness.install();
+    assert!(result.status.success(), "{}\n{}", text(&result.stdout), text(&result.stderr));
+    assert!(program.is_file());
+    assert!(fs::read_to_string(&launcher).unwrap().contains("current/bin/victus-hub-overlay"));
+    assert!(fs::read_to_string(&harness.log).unwrap().contains("--features victus-hub/layer-shell"));
+
+    fs::remove_file(&harness.log).unwrap();
+    harness.env_set("TEST_LAYER_SHELL_EXIT", "1");
+    let result = harness.install();
+    assert!(result.status.success(), "{}\n{}", text(&result.stdout), text(&result.stderr));
+    assert!(text(&result.stdout).contains("skipping the overlay"), "{}", text(&result.stdout));
+    assert!(!program.exists());
+    assert!(!launcher.exists(), "a launcher without its program was left behind");
+    assert!(!fs::read_to_string(&harness.log).unwrap().contains("--features"));
+}
+
+#[test]
 fn sudo_build_uses_invoking_user_cargo() {
     let mut harness = App::new();
     let home = harness.root.join("home/dev");
@@ -1149,7 +1174,7 @@ for arg in "$@"; do
   prev=$arg
 done
 mkdir -p "$target/release"
-for name in victus-hub victus-hub-tray victus-hubd victus-hubctl; do
+for name in victus-hub victus-hub-tray victus-hubd victus-hubctl victus-hub-overlay; do
   printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_LOG"' 'exit 0' > "$target/release/$name"
   chmod 755 "$target/release/$name"
 done

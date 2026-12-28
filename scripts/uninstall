@@ -70,6 +70,7 @@ else
 	REAL_USER="${SUDO_USER:-${USER:-$(id -un)}}"
 fi
 USER_DESKTOP_DST="$USER_HOME/.local/share/applications/victus-hub.desktop"
+GNOME_EXTENSION_DIR="$USER_HOME/.local/share/gnome-shell/extensions/victus-hub@evident0.github.io"
 
 remove_path() {
 	local path
@@ -94,7 +95,7 @@ pip_uninstall() (
 
 # ── 1. Desktop entries + icons ──
 printf '\033[1;34m── Removing desktop entries + icon ──\033[0m\n'
-remove_path "$DBUS_SERVICE_DST" "$TRAY_AUTOSTART_DST"
+remove_path "$DBUS_SERVICE_DST" "$TRAY_AUTOSTART_DST" "$GNOME_EXTENSION_DIR"
 if [ -f "$DESKTOP_DST" ]; then
 	printf 'Removing %s\n' "$DESKTOP_DST"
 	"${SUDO[@]}" rm -f "$DESKTOP_DST"
@@ -173,6 +174,7 @@ fi
 remove_path \
 	/usr/local/bin/victus-hub \
 	/usr/local/bin/victus-hubctl \
+	/usr/local/bin/victus-hub-overlay \
 	/usr/local/sbin/victus-hub \
 	"$USER_HOME/.local/bin/victus-hub"
 

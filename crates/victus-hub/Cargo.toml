@@ -14,10 +14,21 @@ path = "src/lib.rs"
 name = "victus-hub"
 path = "src/main.rs"
 
+# Needs the gtk4-layer-shell library, which not every distribution has. The
+# installer turns the feature on where it is found.
+[[bin]]
+name = "victus-hub-overlay"
+path = "src/bin/victus-hub-overlay.rs"
+required-features = ["layer-shell"]
+
+[features]
+layer-shell = ["dep:gtk4-layer-shell"]
+
 [dependencies]
 victus-core = { path = "../victus-core" }
 victus-hw = { path = "../victus-hw" }
 gtk4.workspace = true
+gtk4-layer-shell = { version = "0.7", optional = true }
 pangocairo = "0.21"
 libadwaita.workspace = true
 serde_json.workspace = true

@@ -38,6 +38,13 @@ pub(super) fn rpm_text(value: &str) -> String {
         .unwrap_or("—").to_owned()
 }
 
+/// Power draw and fan speed, without what the laptop does not report.
+pub(super) fn vital_detail(power: &str, fan: &str) -> String {
+    let power = leading_f64(power).filter(|watts| *watts > 0.0).map(|watts| format!("{watts:.0} W"));
+    let fan = leading_f64(fan).map(|rpm| format!("{rpm:.0} RPM"));
+    [power, fan].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
 pub(super) fn power_head(snapshot: &SensorSnapshot) -> String {
     let frequency = snapshot.extra_sensors.iter()
         .filter(|extra| extra.key.starts_with("cpu-frequency"))

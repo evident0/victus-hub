@@ -1,0 +1,342 @@
+// Victus Hub's overlay for GNOME, which does not offer wlr-layer-shell. Other
+// desktops show the same panel with victus-hub-overlay.
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import {BarLevel} from 'resource:///org/gnome/shell/ui/barLevel.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import * as Daemon from './daemon.js';
+
+const SHORTCUT = '<Shift>F2';
+const PROFILES = [['eco', 'Eco'], ['balanced', 'Balanced'], ['performance', 'Performance']];
+const FAN_MODES = [['auto', 'Auto'], ['smart', 'Smart'], ['max', 'Max'], ['custom', 'Custom']];
+
+function column(params = {}) {
+    const box = new St.BoxLayout({x_expand: true, ...params});
+    // St.BoxLayout's own property for this has another name since GNOME 48.
+    box.layout_manager.orientation = Clutter.Orientation.VERTICAL;
+    return box;
+}
+
+function label(text, styleClass, params = {}) {
+    return new St.Label({text, style_class: styleClass, y_align: Clutter.ActorAlign.CENTER, ...params});
+}
+
+/** A row of buttons of the same width. Returns the row and a Map of buttons. */
+function segment(choices, chosen) {
+    const row = new St.Widget({
+        style_class: 'victus-hub-segment',
+        layout_manager: new Clutter.BoxLayout({homogeneous: true}),
+        x_expand: true,
+    });
+    const buttons = new Map();
+    for (const [key, text] of choices) {
+        const button = new St.Button({label: text, style_class: 'victus-hub-choice', can_focus: true, x_expand: true});
+        button.connect('clicked', () => chosen(key));
+        row.add_child(button);
+        buttons.set(key, button);
+    }
+    return [row, buttons];
+}
+
+function mark(buttons, chosen) {
+    for (const [key, button] of buttons) {
+        if (key === chosen)
+            button.add_style_pseudo_class('checked');
+        else
+            button.remove_style_pseudo_class('checked');
+    }
+}
+
+function percent(value) {
+    return Math.max(0, Math.min(1, (value ?? 0) / 100));
+}
+
+class Vital {
+    constructor(name) {
+        this.actor = column({style_class: 'victus-hub-tile'});
+        const head = new St.BoxLayout();
+        head.add_child(label(name, 'victus-hub-sub', {x_expand: true}));
+        this._usage = label('—', 'victus-hub-value');
+        head.add_child(this._usage);
+        this.actor.add_child(head);
+        this._temp = label('—', 'victus-hub-temp');
+        this.actor.add_child(this._temp);
+        this._bar = new BarLevel({style_class: 'barlevel victus-hub-bar', x_expand: true});
+        this.actor.add_child(this._bar);
+        this._detail = label('', 'victus-hub-value victus-hub-detail');
+        this.actor.add_child(this._detail);
+    }
+
+    show(temp, usage, power, fan) {
+        this._temp.text = temp === null ? '—' : `${Math.round(temp)} °C`;
+        if (temp > 95)
+            this._temp.add_style_class_name('victus-hub-hot');
+        else
+            this._temp.remove_style_class_name('victus-hub-hot');
+        this._usage.text = usage === null ? '—' : `${Math.round(usage)}%`;
+        this._bar.value = percent(usage);
+        this._detail.text = Daemon.vitalDetail(power[0], fan[0]);
+    }
+}
+
+/** One opening of the overlay. It is built anew each time. */
+class Overlay {
+    constructor(closed) {
+        this._closed = closed;
+        this._cancellable = new Gio.Cancellable();
+        this._fan = null;
+        this._sampling = false;
+        this._retryId = 0;
+
+        const monitor = Main.layoutManager.focusMonitor ?? Main.layoutManager.primaryMonitor;
+        // Covers the monitor, so that a click beside the panel closes it.
+        this._space = new St.Widget({
+            reactive: true,
+            can_focus: true,
+            layout_manager: new Clutter.BinLayout(),
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: monitor.height,
+        });
+        this._buildPanel();
+        this._space.connect('button-press-event', (_actor, event) => {
+            if (this._panel.contains(global.stage.get_event_actor(event)))
+                return Clutter.EVENT_PROPAGATE;
+            this.close();
+            return Clutter.EVENT_STOP;
+        });
+        this._space.connect('key-press-event', (_actor, event) => {
+            if (event.get_key_symbol() !== Clutter.KEY_Escape)
+                return Clutter.EVENT_PROPAGATE;
+            this.close();
+            return Clutter.EVENT_STOP;
+        });
+
+        Main.layoutManager.addTopChrome(this._space);
+        global.focus_manager.add_group(this._space);
+        // Also frees a mouse pointer held by a game.
+        this._grab = Main.pushModal(this._space, {actionMode: Shell.ActionMode.POPUP});
+
+        this._sampleId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            this._sample();
+            return GLib.SOURCE_CONTINUE;
+        });
+        this._sample();
+        this._follow();
+    }
+
+    close() {
+        if (!this._space)
+            return;
+        this._cancellable.cancel();
+        GLib.source_remove(this._sampleId);
+        if (this._retryId)
+            GLib.source_remove(this._retryId);
+        this._retryId = 0;
+        Main.popModal(this._grab);
+        global.focus_manager.remove_group(this._space);
+        Main.layoutManager.removeChrome(this._space);
+        this._space.destroy();
+        this._space = null;
+        Daemon.releaseSensors().catch(() => {});
+        this._closed();
+    }
+
+    _buildPanel() {
+        this._panel = column({
+            style_class: 'victus-hub-panel victus-hub-balanced',
+            reactive: true,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.START,
+            y_expand: true,
+        });
+        this._space.add_child(this._panel);
+
+        const head = new St.BoxLayout();
+        head.add_child(label('Victus Hub', 'victus-hub-title', {x_expand: true}));
+        head.add_child(label('Esc to close', 'victus-hub-sub'));
+        this._panel.add_child(head);
+
+        const vitals = new St.Widget({
+            style_class: 'victus-hub-vitals',
+            layout_manager: new Clutter.BoxLayout({homogeneous: true, spacing: 12}),
+        });
+        this._cpu = new Vital('CPU');
+        this._gpu = new Vital('GPU');
+        vitals.add_child(this._cpu.actor);
+        vitals.add_child(this._gpu.actor);
+        this._panel.add_child(vitals);
+
+        const memory = new St.BoxLayout();
+        memory.add_child(label('Memory', 'victus-hub-sub', {x_expand: true}));
+        this._ram = label('—', 'victus-hub-value');
+        memory.add_child(this._ram);
+        this._panel.add_child(memory);
+        this._ramBar = new BarLevel({style_class: 'barlevel victus-hub-bar', x_expand: true});
+        this._panel.add_child(this._ramBar);
+
+        this._panel.add_child(label('Power mode', 'victus-hub-sub victus-hub-section'));
+        const [profiles, profileButtons] = segment(PROFILES, key =>
+            this._send(this._profiles, Daemon.setProfile(PROFILES.findIndex(([name]) => name === key), this._cancellable)));
+        this._profiles = profileButtons;
+        this._panel.add_child(profiles);
+
+        this._panel.add_child(label('Fans', 'victus-hub-sub victus-hub-section'));
+        const [fans, fanButtons] = segment(FAN_MODES, key => {
+            if (this._fan)
+                this._send(this._fans, Daemon.setFanMode(this._fan, key, this._cancellable));
+        });
+        this._fans = fanButtons;
+        this._panel.add_child(fans);
+
+        this._status = label('', 'victus-hub-status', {visible: false});
+        this._status.clutter_text.line_wrap = true;
+        this._panel.add_child(this._status);
+
+        const app = Shell.AppSystem.get_default().lookup_app('victus-hub.desktop');
+        const open = new St.Button({label: 'Open Victus Hub', style_class: 'victus-hub-open', can_focus: true, visible: app !== null});
+        open.connect('clicked', () => {
+            this.close();
+            app.activate();
+        });
+        this._panel.add_child(open);
+    }
+
+    _showStatus(text) {
+        this._status.text = text;
+        this._status.visible = text !== '';
+    }
+
+    _showState(state) {
+        // Only the first answer has the capabilities.
+        const offered = state.capabilities?.fan_modes ?? [];
+        if (offered.length > 0) {
+            for (const [key, button] of this._fans)
+                button.visible = offered.includes(key);
+        }
+        this._fan = state.fan;
+        mark(this._fans, Daemon.fanMode(state.fan));
+        const profile = PROFILES[state.profile]?.[0];
+        mark(this._profiles, profile);
+        for (const [key] of PROFILES)
+            this._panel.remove_style_class_name(`victus-hub-${key}`);
+        this._panel.add_style_class_name(`victus-hub-${profile ?? 'balanced'}`);
+    }
+
+    /** The daemon reports the new state itself, which moves the marks. */
+    async _send(buttons, answer) {
+        const enable = on => {
+            for (const button of buttons.values())
+                button.set({reactive: on, opacity: on ? 255 : 128});
+        };
+        enable(false);
+        let text;
+        try {
+            text = await answer;
+        } catch (error) {
+            text = error.message;
+        }
+        if (!this._space)
+            return;
+        enable(true);
+        this._showStatus(text);
+    }
+
+    async _sample() {
+        if (this._sampling)
+            return;
+        this._sampling = true;
+        try {
+            const sensors = await Daemon.readSensors(this._cancellable);
+            if (this._space) {
+                this._cpu.show(sensors.cpu_temp_c, sensors.cpu_usage_pct, sensors.cpu_power, sensors.cpu_fan);
+                this._gpu.show(sensors.gpu_temp_c, sensors.gpu_usage_pct, sensors.gpu_power, sensors.gpu_fan);
+                this._ram.text = sensors.ram_used_gb === null ? '—'
+                    : `${sensors.ram_used_gb.toFixed(1)} / ${Math.round(sensors.ram_total_gb)} GB`;
+                this._ramBar.value = percent(sensors.ram_usage_pct);
+            }
+        } catch {
+            // `_follow` reports a lost daemon.
+        } finally {
+            this._sampling = false;
+        }
+    }
+
+    /** Show changes made elsewhere, such as by a keyboard shortcut. */
+    async _follow() {
+        try {
+            const state = await Daemon.readState(this._cancellable);
+            if (!this._space)
+                return;
+            this._showState(state);
+            this._showStatus('');
+            await Daemon.followState(next => {
+                if (this._space)
+                    this._showState(next);
+            }, this._cancellable);
+        } catch (error) {
+            if (this._space)
+                this._showStatus(error.message);
+        }
+        if (!this._space)
+            return;
+        this._retryId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+            this._retryId = 0;
+            this._follow();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+}
+
+export default class VictusHubExtension extends Extension {
+    enable() {
+        this._overlay = null;
+        this._action = global.display.grab_accelerator(SHORTCUT, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+        if (this._action === Meta.KeyBindingAction.NONE) {
+            console.error('Victus Hub: Shift+F2 is already in use');
+            return;
+        }
+        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._action),
+            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP);
+        this._activatedId = global.display.connect('accelerator-activated', (_display, action) => {
+            if (action === this._action)
+                this._toggle();
+        });
+    }
+
+    disable() {
+        this._overlay?.close();
+        this._overlay = null;
+        if (this._activatedId) {
+            global.display.disconnect(this._activatedId);
+            this._activatedId = 0;
+        }
+        if (this._action !== Meta.KeyBindingAction.NONE) {
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._action), Shell.ActionMode.NONE);
+            global.display.ungrab_accelerator(this._action);
+            this._action = Meta.KeyBindingAction.NONE;
+        }
+    }
+
+    _toggle() {
+        if (this._overlay) {
+            this._overlay.close();
+            return;
+        }
+        // The key also arrives while another menu or dialog is open.
+        if (Main.actionMode === Shell.ActionMode.POPUP)
+            return;
+        this._overlay = new Overlay(() => {
+            this._overlay = null;
+        });
+    }
+}

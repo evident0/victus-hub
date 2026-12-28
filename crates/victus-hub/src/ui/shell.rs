@@ -20,6 +20,7 @@ use super::controls;
 use super::graph;
 use super::host::{notify_sensors, spawn_sensor_thread, spawn_state_stream};
 use super::keyboard;
+use super::overlay_setting;
 use super::maintenance::{check_updates_on_launch, confirm_update};
 use super::pages;
 use super::session::{EventSender, SensorUpdate, Session};
@@ -376,6 +377,7 @@ pub(super) fn wire(session: &Rc<Session>) {
     keyboard::wire(session);
     wire_sensors(session);
     wire_settings(session);
+    overlay_setting::wire(session);
     wire_draws(session);
 }
 

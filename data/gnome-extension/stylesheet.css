@@ -1,0 +1,43 @@
+.victus-hub-panel {
+  background-color: rgba(22, 22, 22, 0.95);
+  border: 1px solid #343434;
+  border-radius: 14px;
+  color: #ededed;
+  font-size: 13px;
+  margin: 24px;
+  padding: 20px;
+  width: 340px;
+}
+.victus-hub-title { font-size: 15px; font-weight: bold; }
+.victus-hub-sub { color: #969696; font-size: 12px; }
+.victus-hub-value { color: #a2a2a2; font-size: 12px; font-feature-settings: "tnum"; }
+.victus-hub-vitals { margin: 16px 0 14px; }
+.victus-hub-tile { background-color: #0f0f0f; border-radius: 10px; padding: 12px; }
+.victus-hub-temp { font-size: 28px; font-weight: bold; font-feature-settings: "tnum"; }
+.victus-hub-hot { color: #ff4444; }
+.victus-hub-detail { margin-top: 8px; }
+.victus-hub-section { margin: 18px 0 8px; }
+.victus-hub-bar {
+  margin-top: 8px;
+  height: 4px;
+  -barlevel-height: 4px;
+  -barlevel-background-color: #313131;
+  -barlevel-active-background-color: #3f8cff;
+}
+.victus-hub-eco .victus-hub-bar { -barlevel-active-background-color: #2fbf8f; }
+.victus-hub-performance .victus-hub-bar { -barlevel-active-background-color: #e2572c; }
+.victus-hub-segment { background-color: #0f0f0f; border-radius: 10px; padding: 4px; }
+.victus-hub-choice { border-radius: 8px; color: #a8a8a8; padding: 9px 4px; }
+.victus-hub-choice:hover, .victus-hub-choice:focus { color: #ededed; background-color: #202020; }
+.victus-hub-choice:checked { background-color: #3f8cff; color: #ffffff; font-weight: bold; }
+.victus-hub-eco .victus-hub-choice:checked { background-color: #2fbf8f; }
+.victus-hub-performance .victus-hub-choice:checked { background-color: #e2572c; }
+.victus-hub-status { color: #f3821d; margin-top: 12px; }
+.victus-hub-open {
+  background-color: #202020;
+  border: 1px solid #343434;
+  border-radius: 8px;
+  margin-top: 18px;
+  padding: 7px 12px;
+}
+.victus-hub-open:hover, .victus-hub-open:focus { background-color: #343434; }

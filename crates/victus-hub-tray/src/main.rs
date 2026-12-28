@@ -1,5 +1,6 @@
 //! Resident, per-user Victus Hub tray. The GTK UI is activated on demand.
 
+mod overlay;
 mod tray;
 mod worker;
 
@@ -89,6 +90,10 @@ fn run(socket: PathBuf) -> Result<(), String> {
 
     let (event_tx, event_rx) = mpsc::channel();
     let tray = Tray::install(event_tx.clone())?;
+    // The rest of the tray works without the overlay.
+    if let Err(error) = overlay::start(&bus) {
+        eprintln!("victus-hub-tray: overlay: {error}");
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let (ui_tx, hardware_tx) =
         start_workers(socket, &bus, Arc::clone(&stop), EventSender::new(event_tx));

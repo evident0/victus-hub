@@ -43,6 +43,8 @@ curl -sL https://raw.githubusercontent.com/evident0/victus-hub/master/uninstall.
   own fan instead of both following the higher one.
 - **Full fan speed with an end** — Max can return to Auto once the laptop has
   cooled down, or after 15, 30 or 60 minutes.
+- **Overlay** (in Settings) — Shift + F2 shows power mode, fan mode, temperatures
+  and usage over any app. See [Overlay](#overlay).
 - **Power gain** (in Settings) — up to 15 W more for the CPU and GPU together, as in OMEN
   Gaming Hub. Shown where the firmware reports such a budget.
 - **Battery limit** (in Settings) — stop charging at 50 to 95 % while the laptop is on. Shown
@@ -259,6 +261,25 @@ Save, then apply it and follow the logs:
 sudo systemctl restart victus-hubd
 journalctl -u victus-hubd -f -o cat
 
+## Overlay
+
+Turn on **Overlay** in Settings, then press Shift + F2. Press it again, press
+Escape, or click beside the panel to close it. It is off by default.
+
+- **GNOME** (46 to 51): the overlay is a Shell extension. Settings asks before
+  installing it for your user. Log out and back in once afterwards, because
+  GNOME finds new extensions at login.
+- **KDE Plasma on Wayland**: needs `gtk4-layer-shell`. Its development package
+  (`gtk4-layer-shell-devel` on Fedora, `gtk4-layer-shell` on Arch) must be there
+  when the installer runs; otherwise the installer skips the overlay. The key can
+  be changed in KDE's shortcut settings.
+- **Other Wayland desktops with wlr-layer-shell**, such as Sway and Hyprland:
+  same package. Bind `victus-hub-overlay` to a key in the desktop's own settings.
+- **X11** is supported only on GNOME.
+
+To build it from a checkout, use
+`cargo build --release --features victus-hub/layer-shell`.
+
 ## UI regression checks
 
 Run the model/backend tests with `cargo test --workspace`. The GTK regression
@@ -281,13 +302,16 @@ alternate power, fan, lighting, and hardware configurations.
 ## Project Structure
 
 The workspace produces four application binaries: the GTK UI, the per-user
-tray, the root daemon, and `victus-hubctl` for the command line.
+tray, the root daemon, and `victus-hubctl` for the command line. With the
+`layer-shell` feature it also produces `victus-hub-overlay`.
 
 - **`crates/victus-hub/`** — the GTK GUI. The user runs this unprivileged. It
   sends desired state (fan curves, lighting, power policy) to the daemon
   over a Unix socket. Sensor display and the keyboard preview stay in the UI.
   Fonts and icons live in `assets/` and are compiled into the binary. The
   installer also copies `assets/icons/logoV.png`.
+- **`data/gnome-extension/`** — the overlay for GNOME Shell. It is compiled into
+  the UI, which installs it.
 - **`crates/victus-hub-tray/`** — the lightweight per-user tray binary. It
   starts at login, owns the tray D-Bus name, and launches or reveals the GTK
   UI on demand without running as root.

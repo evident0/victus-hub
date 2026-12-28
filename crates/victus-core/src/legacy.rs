@@ -45,6 +45,12 @@ pub fn settings(text: &str) -> HashMap<String, Value> {
     output
 }
 
+/// Whether `victus-hub.conf` has the overlay's key turned on. It is off until
+/// the user turns it on.
+pub fn overlay_enabled(text: &str) -> bool {
+    settings(text).get("overlay/enabled").is_some_and(|value| value.as_bool() == Some(true) || value.as_str() == Some("true"))
+}
+
 fn ini_value(raw: &str) -> Option<Value> {
     let raw = raw
         .strip_prefix('"')

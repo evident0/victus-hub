@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+mod gnome;
 pub mod legacy;
 mod persist;
 use victus_core::{

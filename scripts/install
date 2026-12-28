@@ -3,6 +3,7 @@
 #   1. custom hp-wmi (includes MUX), hp-kbd-rgb, ryzenadj (AMD only)
 #   2. victus-hubd daemon         (release binary + systemd service)
 #   3. victus-hub + tray programs (release binaries, same install as daemon)
+#      plus victus-hub-overlay where gtk4-layer-shell is installed
 #   4. desktop entries + icon     (app-menu + per-user session autostart)
 set -euo pipefail
 
@@ -117,6 +118,13 @@ fi
 # previous current symlink in place and does not restart the service.
 printf '\033[1;34m── Building victus-hubd daemon + victus-hub UI + victus-hub-tray ──\033[0m\n'
 cd "$ROOT_DIR"
+BUILD_FEATURES=()
+if pkg-config --exists gtk4-layer-shell-0 2>/dev/null; then
+	BUILD_FEATURES=(--features victus-hub/layer-shell)
+else
+	# GNOME has an extension instead, so this is no reason to stop.
+	printf 'gtk4-layer-shell development files not found: skipping the overlay for KDE and other wlr-layer-shell desktops.\n'
+fi
 BUILD_DIR=$(mktemp -d /tmp/victus-hub-build.XXXXXXXX)
 trap 'rm -rf -- "$BUILD_DIR"' EXIT
 if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_UID:-}" ]; then
@@ -131,12 +139,12 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_UID:-}" ]; then
 		fi
 	fi
 	if [ -n "${PKG_CONFIG_PATH:-}" ]; then
-		sudo -n -u "#$SUDO_UID" -- env HOME="$BUILD_HOME" PATH="$BUILD_PATH" PKG_CONFIG_PATH="$PKG_CONFIG_PATH" cargo build --locked --release --target-dir "$BUILD_DIR" --manifest-path "$ROOT_DIR/Cargo.toml" </dev/null
+		sudo -n -u "#$SUDO_UID" -- env HOME="$BUILD_HOME" PATH="$BUILD_PATH" PKG_CONFIG_PATH="$PKG_CONFIG_PATH" cargo build --locked --release "${BUILD_FEATURES[@]}" --target-dir "$BUILD_DIR" --manifest-path "$ROOT_DIR/Cargo.toml" </dev/null
 	else
-		sudo -n -u "#$SUDO_UID" -- env HOME="$BUILD_HOME" PATH="$BUILD_PATH" cargo build --locked --release --target-dir "$BUILD_DIR" --manifest-path "$ROOT_DIR/Cargo.toml" </dev/null
+		sudo -n -u "#$SUDO_UID" -- env HOME="$BUILD_HOME" PATH="$BUILD_PATH" cargo build --locked --release "${BUILD_FEATURES[@]}" --target-dir "$BUILD_DIR" --manifest-path "$ROOT_DIR/Cargo.toml" </dev/null
 	fi
 else
-	cargo build --locked --release --target-dir "$BUILD_DIR" --manifest-path "$ROOT_DIR/Cargo.toml"
+	cargo build --locked --release "${BUILD_FEATURES[@]}" --target-dir "$BUILD_DIR" --manifest-path "$ROOT_DIR/Cargo.toml"
 fi
 APP_DIR=/opt/victus-hub-app
 "${SUDO[@]}" install -d -m755 "$APP_DIR/releases"
@@ -153,6 +161,9 @@ trap cleanup_install EXIT
 "${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hub-tray" "$NEW_ENV/bin/victus-hub-tray"
 "${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hubd" "$NEW_ENV/bin/victus-hubd"
 "${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hubctl" "$NEW_ENV/bin/victus-hubctl"
+if [ "${#BUILD_FEATURES[@]}" -gt 0 ]; then
+	"${SUDO[@]}" install -m755 "$BUILD_DIR/release/victus-hub-overlay" "$NEW_ENV/bin/victus-hub-overlay"
+fi
 "${SUDO[@]}" chown -R root:root "$NEW_ENV"
 "${SUDO[@]}" chmod -R go-w "$NEW_ENV"
 "${SUDO[@]}" ln -sfn "$NEW_ENV" "$APP_DIR/current.new"
@@ -163,6 +174,13 @@ printf '#!/bin/sh\nexec env GSK_RENDERER=cairo /opt/victus-hub-app/current/bin/v
 	"${SUDO[@]}" tee /usr/local/bin/victus-hub >/dev/null
 "${SUDO[@]}" chmod 755 /usr/local/bin/victus-hub
 "${SUDO[@]}" ln -sfn /opt/victus-hub-app/current/bin/victus-hubctl /usr/local/bin/victus-hubctl
+if [ "${#BUILD_FEATURES[@]}" -gt 0 ]; then
+	printf '#!/bin/sh\nexec env GSK_RENDERER=cairo /opt/victus-hub-app/current/bin/victus-hub-overlay "$@"\n' |
+		"${SUDO[@]}" tee /usr/local/bin/victus-hub-overlay >/dev/null
+	"${SUDO[@]}" chmod 755 /usr/local/bin/victus-hub-overlay
+else
+	"${SUDO[@]}" rm -f /usr/local/bin/victus-hub-overlay
+fi
 
 NEEDS_RELOAD=0
 if [ ! -f "$SERVICE_DST" ] || ! cmp -s "$SERVICE_SRC" "$SERVICE_DST"; then

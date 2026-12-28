@@ -17,6 +17,8 @@ mod host;
 mod keyboard;
 mod labels;
 mod maintenance;
+pub mod overlay;
+mod overlay_setting;
 mod readings;
 mod session;
 mod shell;
