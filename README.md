@@ -332,8 +332,9 @@ tray, the root daemon, and `victus-hubctl` for the command line. With the
   installer also copies `assets/icons/logoV.png`.
 - **`data/gnome-extension/`** — the overlay for GNOME Shell. It is compiled into
   the UI, which installs it.
-- **`data/kwin/`** — the script that counts frames on KDE. It is compiled into
-  `victus-hub-overlay`, which loads it while the readout is pinned.
+- **`data/kwin/`** — scripts for KDE's compositor: one counts frames for the
+  readout, and one keeps a fullscreen game above the panels while the overlay is
+  open. They are compiled into `victus-hub-overlay`, which loads them.
 - **`crates/victus-hub-tray/`** — the lightweight per-user tray binary. It
   starts at login, owns the tray D-Bus name, and launches or reveals the GTK
   UI on demand without running as root.

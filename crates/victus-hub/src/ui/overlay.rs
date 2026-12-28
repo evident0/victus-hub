@@ -19,6 +19,7 @@ use victus_core::{
 };
 
 use super::frames::FrameCounter;
+use super::kwin::Script;
 use super::graphs::{picker, GraphSettings, Graphs};
 use super::paint;
 use super::labels::{accent_rgb, fan_mode_from_key, mode_name};
@@ -58,6 +59,7 @@ struct Overlay {
     /// The window of pinned graphs, while the panel is closed.
     above: RefCell<Option<gtk4::ApplicationWindow>>,
     frames: RefCell<Option<FrameCounter>>,
+    stacking: RefCell<Option<Script>>,
     failure: RefCell<Option<String>>,
     shown: Cell<bool>,
 }
@@ -85,6 +87,7 @@ pub fn run(attach: impl Fn(&gtk4::ApplicationWindow, &Place) -> Result<(), Strin
         let _ = made.set(Rc::new(Overlay {
             app: app.clone(), socket: own_socket.clone(), attach, panel: glib::WeakRef::new(), readout: RefCell::default(),
             graphs: Graphs::new(Rc::clone(&sampler), settings_path()), sampler, above: RefCell::default(), frames: RefCell::default(),
+            stacking: RefCell::new(app.dbus_connection().as_ref().map(Script::stacking)),
             failure: RefCell::default(), shown: Cell::new(false),
         }));
         libadwaita::StyleManager::default().set_color_scheme(libadwaita::ColorScheme::ForceDark);
@@ -104,6 +107,11 @@ pub fn run(attach: impl Fn(&gtk4::ApplicationWindow, &Place) -> Result<(), Strin
     let code = app.run();
     // Empty when another process already runs and was asked instead.
     if let Some(overlay) = slot.get() {
+        // KWin puts the game back when the panel's window goes, which has to
+        // happen before the script does.
+        if let Some(window) = overlay.panel.upgrade() { window.destroy(); }
+        if let Some(display) = gtk4::gdk::Display::default() { display.sync(); }
+        overlay.stacking.take();
         overlay.frames.take();
         // Without a reader the daemon lets the GPU sleep again.
         if overlay.shown.get() { let _ = transact(&socket, "sensors", Duration::from_secs(1)); }

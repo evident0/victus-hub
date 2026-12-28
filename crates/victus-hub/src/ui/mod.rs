@@ -17,6 +17,7 @@ mod controls;
 mod curve;
 mod host;
 mod keyboard;
+mod kwin;
 mod labels;
 mod maintenance;
 pub mod overlay;
