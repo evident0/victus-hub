@@ -21,7 +21,7 @@ fn main() -> ExitCode {
 }
 
 /// Put a window above all others, fullscreen ones included, or move it.
-fn attach(window: &gtk4::ApplicationWindow, place: Place) -> Result<(), String> {
+fn attach(window: &gtk4::ApplicationWindow, place: &Place) -> Result<(), String> {
     if !gtk4_layer_shell::is_supported() {
         return Err("this desktop does not offer wlr-layer-shell. On GNOME, turn on the overlay in Victus Hub's settings".into());
     }
@@ -37,6 +37,15 @@ fn attach(window: &gtk4::ApplicationWindow, place: Place) -> Result<(), String> 
             window.set_keyboard_mode(KeyboardMode::Exclusive);
             window.set_exclusive_zone(-1);
             [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom].map(|edge| (edge, true))
+        }
+        Place::Graphs { x, y, monitor } => {
+            window.set_keyboard_mode(KeyboardMode::None);
+            // Counted from the monitor's edge, as in the panel's window.
+            window.set_exclusive_zone(-1);
+            window.set_monitor(monitor.as_ref());
+            window.set_margin(Edge::Left, *x);
+            window.set_margin(Edge::Top, *y);
+            [(Edge::Left, true), (Edge::Right, false), (Edge::Top, true), (Edge::Bottom, false)]
         }
         Place::Readout(corner) => {
             window.set_keyboard_mode(KeyboardMode::None);

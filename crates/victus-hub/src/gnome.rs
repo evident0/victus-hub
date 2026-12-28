@@ -11,11 +11,15 @@ use gtk4::prelude::*;
 
 pub(crate) const UUID: &str = "victus-hub@evident0.github.io";
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 10] = [
     ("metadata.json", include_str!("../../../data/gnome-extension/metadata.json")),
     ("extension.js", include_str!("../../../data/gnome-extension/extension.js")),
     ("daemon.js", include_str!("../../../data/gnome-extension/daemon.js")),
     ("readout.js", include_str!("../../../data/gnome-extension/readout.js")),
+    ("fps.js", include_str!("../../../data/gnome-extension/fps.js")),
+    ("graphs.js", include_str!("../../../data/gnome-extension/graphs.js")),
+    ("sensors.js", include_str!("../../../data/gnome-extension/sensors.js")),
+    ("widgets.js", include_str!("../../../data/gnome-extension/widgets.js")),
     ("settings.js", include_str!("../../../data/gnome-extension/settings.js")),
     ("stylesheet.css", include_str!("../../../data/gnome-extension/stylesheet.css")),
 ];

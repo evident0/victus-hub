@@ -7,7 +7,6 @@ Gio._promisify(Gio.SocketClient.prototype, 'connect_async', 'connect_finish');
 Gio._promisify(Gio.OutputStream.prototype, 'write_all_async', 'write_all_finish');
 Gio._promisify(Gio.DataInputStream.prototype, 'read_line_async', 'read_line_finish');
 
-const SENSORS = 'sensors\tcpu-temp,cpu-usage,cpu-power,gpu-temp,gpu-usage,gpu-power,cpu-fan,gpu-fan,ram-usage';
 const WARNING = 'Warning: ';
 
 function socketPath() {
@@ -51,8 +50,8 @@ export async function readState(cancellable) {
     return JSON.parse(await ask('get-state', 2, cancellable));
 }
 
-export async function readSensors(cancellable) {
-    return JSON.parse(await ask(SENSORS, 2, cancellable));
+export async function readSensors(keys, cancellable) {
+    return JSON.parse(await ask(`sensors\t${keys.join(',')}`, 2, cancellable));
 }
 
 /** Without a reader the daemon lets the GPU sleep again. */

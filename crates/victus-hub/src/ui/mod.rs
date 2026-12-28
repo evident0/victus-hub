@@ -7,6 +7,8 @@
 #![allow(clippy::items_after_statements, clippy::too_many_lines, clippy::option_if_let_else)]
 
 pub mod graph;
+mod frames;
+pub(crate) mod graphs;
 pub mod pages;
 pub mod paint;
 pub mod widgets;
@@ -21,6 +23,7 @@ pub mod overlay;
 mod overlay_setting;
 pub mod readout;
 mod readings;
+mod sampler;
 mod session;
 mod shell;
 mod tray_launch;

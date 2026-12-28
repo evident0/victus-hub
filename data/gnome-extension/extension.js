@@ -13,55 +13,15 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Daemon from './daemon.js';
+import {Graphs, sensorPicker} from './graphs.js';
 import {Readout} from './readout.js';
+import {OVERVIEW, Sampler} from './sensors.js';
 import * as Settings from './settings.js';
+import {column, label, mark, segment} from './widgets.js';
 
 const SHORTCUT = '<Shift>F2';
 const PROFILES = [['eco', 'Eco'], ['balanced', 'Balanced'], ['performance', 'Performance']];
 const FAN_MODES = [['auto', 'Auto'], ['smart', 'Smart'], ['max', 'Max'], ['custom', 'Custom']];
-
-function column(params = {}) {
-    const box = new St.BoxLayout({x_expand: true, ...params});
-    // St.BoxLayout's own property for this has another name since GNOME 48.
-    box.layout_manager.orientation = Clutter.Orientation.VERTICAL;
-    return box;
-}
-
-function label(text, styleClass, params = {}) {
-    return new St.Label({text, style_class: styleClass, y_align: Clutter.ActorAlign.CENTER, ...params});
-}
-
-/** A row of buttons of the same width. Returns the row and a Map of buttons. */
-function segment(choices, chosen) {
-    const row = new St.Widget({
-        style_class: 'victus-hub-segment',
-        layout_manager: new Clutter.BoxLayout({homogeneous: true}),
-        x_expand: true,
-    });
-    const buttons = new Map();
-    for (const [key, text, name] of choices) {
-        const button = new St.Button({
-            label: text,
-            accessible_name: name ?? text,
-            style_class: 'victus-hub-choice',
-            can_focus: true,
-            x_expand: true,
-        });
-        button.connect('clicked', () => chosen(key));
-        row.add_child(button);
-        buttons.set(key, button);
-    }
-    return [row, buttons];
-}
-
-function mark(buttons, chosen) {
-    for (const [key, button] of buttons) {
-        if (key === chosen)
-            button.add_style_pseudo_class('checked');
-        else
-            button.remove_style_pseudo_class('checked');
-    }
-}
 
 function percent(value) {
     return Math.max(0, Math.min(1, (value ?? 0) / 100));
@@ -97,13 +57,15 @@ class Vital {
 
 /** One opening of the overlay. It is built anew each time. */
 class Overlay {
-    constructor(readout, readoutChanged, closed) {
+    constructor(sampler, graphs, readout, readoutChanged, closed) {
+        this._sampler = sampler;
+        this._graphs = graphs;
+        this._picker = null;
         this._readout = readout;
         this._readoutChanged = readoutChanged;
         this._closed = closed;
         this._cancellable = new Gio.Cancellable();
         this._fan = null;
-        this._sampling = false;
         this._retryId = 0;
 
         const monitor = Main.layoutManager.focusMonitor ?? Main.layoutManager.primaryMonitor;
@@ -121,7 +83,8 @@ class Overlay {
         });
         this._buildPanel();
         this._space.connect('button-press-event', (_actor, event) => {
-            if (this._panel.contains(global.stage.get_event_actor(event)))
+            const target = global.stage.get_event_actor(event);
+            if (this._panel.contains(target) || this._picker?.contains(target) || this._graphs.contains(target))
                 return Clutter.EVENT_PROPAGATE;
             this.close();
             return Clutter.EVENT_STOP;
@@ -139,11 +102,8 @@ class Overlay {
         // Also frees a mouse pointer held by a game.
         this._grab = Main.pushModal(this._space, {actionMode: Shell.ActionMode.POPUP});
 
-        this._sampleId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-            this._sample();
-            return GLib.SOURCE_CONTINUE;
-        });
-        this._sample();
+        this._graphs.enter(this._layer, monitor, text => this._showStatus(text));
+        this._sampler.set(this, OVERVIEW, 1, sensors => this._showSensors(sensors));
         this._follow();
     }
 
@@ -151,7 +111,8 @@ class Overlay {
         if (!this._space)
             return;
         this._cancellable.cancel();
-        GLib.source_remove(this._sampleId);
+        this._sampler.delete(this);
+        this._graphs.leave();
         if (this._retryId)
             GLib.source_remove(this._retryId);
         this._retryId = 0;
@@ -177,6 +138,9 @@ class Overlay {
             y_expand: true,
         });
         this._space.add_child(this._panel);
+        // Holds what has a place of its own, and lets other clicks through.
+        this._layer = new St.Widget({x_expand: true, y_expand: true});
+        this._space.add_child(this._layer);
 
         const head = new St.BoxLayout();
         head.add_child(label('Victus Hub', 'victus-hub-title', {x_expand: true}));
@@ -221,13 +185,35 @@ class Overlay {
         this._status.clutter_text.line_wrap = true;
         this._panel.add_child(this._status);
 
+        const buttons = new St.Widget({
+            style_class: 'victus-hub-buttons',
+            layout_manager: new Clutter.BoxLayout({homogeneous: true, spacing: 8}),
+            x_expand: true,
+        });
+        const graph = new St.Button({label: 'Graph sensors', style_class: 'victus-hub-open', can_focus: true, x_expand: true});
+        graph.connect('clicked', () => this._togglePicker());
+        buttons.add_child(graph);
         const app = Shell.AppSystem.get_default().lookup_app('victus-hub.desktop');
-        const open = new St.Button({label: 'Open Victus Hub', style_class: 'victus-hub-open', can_focus: true, visible: app !== null});
+        const open = new St.Button({label: 'Open Victus Hub', style_class: 'victus-hub-open', can_focus: true, x_expand: true, visible: app !== null});
         open.connect('clicked', () => {
             this.close();
             app.activate();
         });
-        this._panel.add_child(open);
+        buttons.add_child(open);
+        this._panel.add_child(buttons);
+    }
+
+    /** Also opens the graphs chosen before. */
+    _togglePicker() {
+        if (this._picker) {
+            this._picker.destroy();
+            this._picker = null;
+            return;
+        }
+        this._graphs.open();
+        this._picker = sensorPicker(this._graphs, () => this._togglePicker());
+        this._layer.add_child(this._picker);
+        this._picker.set_position(Math.max(0, this._panel.x - this._picker.width - 12), this._panel.y);
     }
 
     _buildReadout() {
@@ -304,24 +290,15 @@ class Overlay {
         this._showStatus(text);
     }
 
-    async _sample() {
-        if (this._sampling)
+    _showSensors(sensors) {
+        // `_follow` reports a lost daemon.
+        if (!sensors)
             return;
-        this._sampling = true;
-        try {
-            const sensors = await Daemon.readSensors(this._cancellable);
-            if (this._space) {
-                this._cpu.show(sensors.cpu_temp_c, sensors.cpu_usage_pct, sensors.cpu_power, sensors.cpu_fan);
-                this._gpu.show(sensors.gpu_temp_c, sensors.gpu_usage_pct, sensors.gpu_power, sensors.gpu_fan);
-                this._ram.text = sensors.ram_used_gb === null ? '—'
-                    : `${sensors.ram_used_gb.toFixed(1)} / ${Math.round(sensors.ram_total_gb)} GB`;
-                this._ramBar.value = percent(sensors.ram_usage_pct);
-            }
-        } catch {
-            // `_follow` reports a lost daemon.
-        } finally {
-            this._sampling = false;
-        }
+        this._cpu.show(sensors.cpu_temp_c, sensors.cpu_usage_pct, sensors.cpu_power, sensors.cpu_fan);
+        this._gpu.show(sensors.gpu_temp_c, sensors.gpu_usage_pct, sensors.gpu_power, sensors.gpu_fan);
+        this._ram.text = sensors.ram_used_gb === null ? '—'
+            : `${sensors.ram_used_gb.toFixed(1)} / ${Math.round(sensors.ram_total_gb)} GB`;
+        this._ramBar.value = percent(sensors.ram_usage_pct);
     }
 
     /** Show changes made elsewhere, such as by a keyboard shortcut. */
@@ -354,6 +331,7 @@ export default class VictusHubExtension extends Extension {
     enable() {
         this._overlay = null;
         this._readout = null;
+        this._graphs = null;
         this._action = global.display.grab_accelerator(SHORTCUT, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
         if (this._action === Meta.KeyBindingAction.NONE) {
             console.error('Victus Hub: Shift+F2 is already in use');
@@ -365,6 +343,8 @@ export default class VictusHubExtension extends Extension {
             if (action === this._action)
                 this._toggle();
         });
+        this._sampler = new Sampler();
+        this._graphs = new Graphs(this._sampler);
         this._showReadout(Settings.load());
     }
 
@@ -372,6 +352,9 @@ export default class VictusHubExtension extends Extension {
         this._overlay?.close();
         this._overlay = null;
         this._showReadout({pinned: false});
+        this._graphs?.destroy();
+        this._graphs = null;
+        this._sampler = null;
         if (this._activatedId) {
             global.display.disconnect(this._activatedId);
             this._activatedId = 0;
@@ -391,13 +374,11 @@ export default class VictusHubExtension extends Extension {
         // The key also arrives while another menu or dialog is open.
         if (Main.actionMode === Shell.ActionMode.POPUP)
             return;
-        this._overlay = new Overlay(Settings.load(), readout => {
+        this._overlay = new Overlay(this._sampler, this._graphs, Settings.load(), readout => {
             this._showReadout(readout);
             Settings.save(readout);
         }, () => {
             this._overlay = null;
-            if (!this._readout)
-                Daemon.releaseSensors().catch(() => {});
         });
     }
 
@@ -405,13 +386,11 @@ export default class VictusHubExtension extends Extension {
         if (settings.pinned && this._readout) {
             this._readout.apply(settings);
         } else if (settings.pinned) {
-            this._readout = new Readout(settings);
+            this._readout = new Readout(settings, this._sampler);
             this._overlay?.raise();
         } else if (this._readout) {
             this._readout.destroy();
             this._readout = null;
-            if (!this._overlay)
-                Daemon.releaseSensors().catch(() => {});
         }
     }
 }

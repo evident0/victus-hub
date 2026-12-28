@@ -1,7 +1,9 @@
-// The pinned readout's settings and texts. victus-hub-overlay has the same in
-// readout.rs.
+// The settings of the pinned readout and of the graphs, and the readout's
+// texts. victus-hub-overlay has the same in readout.rs and graphs.rs.
 
 import GLib from 'gi://GLib';
+
+import {SENSORS} from './sensors.js';
 
 export const CORNERS = [
     ['top-left', '↖', 'Top left'],
@@ -12,41 +14,76 @@ export const CORNERS = [
 /** How solid the panel behind the numbers is, in percent. */
 export const BACKGROUNDS = [0, 25, 50, 75, 100];
 
-const GROUP = 'readout';
+const READOUT = 'readout';
+const GRAPHS = 'graphs';
 
 function path() {
     return GLib.build_filenamev([GLib.get_user_config_dir(), 'victus-hub', 'overlay.conf']);
 }
 
-export function load() {
+function open() {
     const file = new GLib.KeyFile();
-    const read = (get, valid, fallback) => {
-        try {
-            const value = get();
-            return valid(value) ? value : fallback;
-        } catch {
-            return fallback;
-        }
-    };
     try {
         file.load_from_file(path(), GLib.KeyFileFlags.NONE);
     } catch {
         // Not saved yet.
     }
+    return file;
+}
+
+function write(file) {
+    GLib.mkdir_with_parents(GLib.path_get_dirname(path()), 0o700);
+    file.save_to_file(path());
+}
+
+function read(get, valid, fallback) {
+    try {
+        const value = get();
+        return valid(value) ? value : fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+export function load() {
+    const file = open();
     return {
-        pinned: read(() => file.get_boolean(GROUP, 'pinned'), () => true, false),
-        corner: read(() => file.get_string(GROUP, 'corner'), value => CORNERS.some(([key]) => key === value), 'top-left'),
-        background: read(() => file.get_integer(GROUP, 'background'), value => BACKGROUNDS.includes(value), 75),
+        pinned: read(() => file.get_boolean(READOUT, 'pinned'), () => true, false),
+        corner: read(() => file.get_string(READOUT, 'corner'), value => CORNERS.some(([key]) => key === value), 'top-left'),
+        background: read(() => file.get_integer(READOUT, 'background'), value => BACKGROUNDS.includes(value), 75),
     };
 }
 
 export function save({pinned, corner, background}) {
-    const file = new GLib.KeyFile();
-    file.set_boolean(GROUP, 'pinned', pinned);
-    file.set_string(GROUP, 'corner', corner);
-    file.set_integer(GROUP, 'background', background);
-    GLib.mkdir_with_parents(GLib.path_get_dirname(path()), 0o700);
-    file.save_to_file(path());
+    const file = open();
+    file.set_boolean(READOUT, 'pinned', pinned);
+    file.set_string(READOUT, 'corner', corner);
+    file.set_integer(READOUT, 'background', background);
+    write(file);
+}
+
+/** `height` is that of one graph, so the window grows with each one. */
+export function loadGraphs() {
+    const file = open();
+    const number = (key, least, fallback) => read(() => file.get_integer(GRAPHS, key), value => value >= least, fallback);
+    const chosen = read(() => file.get_string(GRAPHS, 'sensors').split(','), () => true, []);
+    return {
+        sensors: SENSORS.map(({key}) => key).filter(key => chosen.includes(key)),
+        pinned: read(() => file.get_boolean(GRAPHS, 'pinned'), () => true, false),
+        x: number('x', 0, 24),
+        y: number('y', 0, 160),
+        width: number('width', 260, 460),
+        height: number('height', 40, 80),
+    };
+}
+
+export function saveGraphs({sensors, pinned, x, y, width, height}) {
+    const file = open();
+    file.set_string(GRAPHS, 'sensors', sensors.join(','));
+    file.set_boolean(GRAPHS, 'pinned', pinned);
+    for (const [key, value] of Object.entries({x, y, width, height}))
+        file.set_integer(GRAPHS, key, Math.round(value));
+    write(file);
 }
 
 /** Temperature, usage and a third number for the CPU, the GPU and the memory. */

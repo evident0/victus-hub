@@ -271,6 +271,17 @@ with as much background as you like. It stays after the panel is closed and afte
 the next login. Clicks and keys go to the app behind it, so press Shift + F2 to
 change or unpin it. While pinned it reads the sensors every two seconds.
 
+Its **FPS** line counts the frames that the focused app gives to the desktop. On
+GNOME an X11 game never counts higher than the monitor's refresh rate, because
+GNOME does not see the other frames. The line is left out on Wayland desktops
+other than GNOME and KDE.
+
+**Graph sensors** lists the sensors. The ones you check are drawn in one window
+that grows with each graph. Drag its title to move it and its corner to resize
+it. It closes with the panel unless you press **Pin**: then it stays like the
+readout, and keeps the last 500 readings, one per second. Only the checked
+sensors are read for it, but a pinned GPU graph can keep the GPU awake.
+
 - **GNOME** (46 to 51): the overlay is a Shell extension. Settings asks before
   installing it for your user. Log out and back in once afterwards, because
   GNOME finds new extensions at login. Victus Hub updates the extension when it
@@ -281,8 +292,8 @@ change or unpin it. While pinned it reads the sensors every two seconds.
   be changed in KDE's shortcut settings.
 - **Other Wayland desktops with wlr-layer-shell**, such as Sway and Hyprland:
   same package. Bind `victus-hub-overlay` to a key in the desktop's own settings,
-  and start `victus-hub-overlay --readout` at login to bring back a pinned
-  readout.
+  and start `victus-hub-overlay --readout` at login to bring back what is
+  pinned.
 - **X11** is supported only on GNOME.
 
 To build it from a checkout, use
@@ -320,6 +331,8 @@ tray, the root daemon, and `victus-hubctl` for the command line. With the
   installer also copies `assets/icons/logoV.png`.
 - **`data/gnome-extension/`** — the overlay for GNOME Shell. It is compiled into
   the UI, which installs it.
+- **`data/kwin/`** — the script that counts frames on KDE. It is compiled into
+  `victus-hub-overlay`, which loads it while the readout is pinned.
 - **`crates/victus-hub-tray/`** — the lightweight per-user tray binary. It
   starts at login, owns the tray D-Bus name, and launches or reveals the GTK
   UI on demand without running as root.

@@ -4,18 +4,15 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
-use gtk4::cairo::Region;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Align, Label};
 use victus_core::SensorSnapshot;
 
-use super::overlay::read_sensors;
+use super::overlay::click_through;
 
 const GROUP: &str = "readout";
-const REFRESH: Duration = Duration::from_secs(2);
 /// How solid the panel behind the numbers is, in percent.
 pub(super) const BACKGROUNDS: [i32; 5] = [0, 25, 50, 75, 100];
 
@@ -81,13 +78,21 @@ impl Settings {
     }
 
     pub(crate) fn save(self, path: &Path) -> Result<(), String> {
-        let file = glib::KeyFile::new();
-        file.set_boolean(GROUP, "pinned", self.pinned);
-        file.set_string(GROUP, "corner", self.corner.key());
-        file.set_integer(GROUP, "background", self.background);
-        if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
-        file.save_to_file(path).map_err(|error| error.to_string())
+        write_settings(path, |file| {
+            file.set_boolean(GROUP, "pinned", self.pinned);
+            file.set_string(GROUP, "corner", self.corner.key());
+            file.set_integer(GROUP, "background", self.background);
+        })
     }
+}
+
+/// Change some settings in the file, and keep the others.
+pub(super) fn write_settings(path: &Path, change: impl FnOnce(&glib::KeyFile)) -> Result<(), String> {
+    let file = glib::KeyFile::new();
+    let _ = file.load_from_file(path, glib::KeyFileFlags::NONE);
+    change(&file);
+    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
+    file.save_to_file(path).map_err(|error| error.to_string())
 }
 
 /// Temperature, usage and a third number for the CPU, the GPU and the memory.
@@ -109,44 +114,47 @@ pub(super) struct Readout {
     pub(super) window: gtk4::ApplicationWindow,
     root: gtk4::Grid,
     pub(super) cells: [[Label; 3]; 3],
+    /// Hidden where nothing counts the frames.
+    frames: [Label; 2],
 }
 
 impl Readout {
     pub(super) fn new(window: gtk4::ApplicationWindow) -> Rc<Self> {
         window.set_title(Some("Victus Hub readout"));
-        window.set_decorated(false);
-        window.set_focusable(false);
         window.add_css_class("victus");
-        window.add_css_class("readout");
+        click_through(&window);
         let root = gtk4::Grid::new();
         root.add_css_class("readout-panel");
-        let mut row = 0;
-        let cells = ["CPU", "GPU", "RAM"].map(|name| {
-            let label = Label::new(Some(name));
+        let name = |text: &str, row: i32| {
+            let label = Label::new(Some(text));
             label.add_css_class("readout-name");
             label.set_halign(Align::Start);
             label.set_width_chars(5);
             label.set_xalign(0.0);
             root.attach(&label, 0, row, 1, 1);
-            let mut column = 0;
-            let cells = [4, 5, 8].map(|width| {
-                let cell = Label::new(None);
-                // Wide enough for the usual numbers, so the readout does not move.
-                cell.set_width_chars(width);
-                cell.set_xalign(1.0);
-                column += 1;
-                root.attach(&cell, column, row, 1, 1);
-                cell
-            });
+            label
+        };
+        let number = |width: i32, column: i32, row: i32| {
+            let cell = Label::new(None);
+            // Wide enough for the usual numbers, so the readout does not move.
+            cell.set_width_chars(width);
+            cell.set_xalign(1.0);
+            root.attach(&cell, column, row, 1, 1);
+            cell
+        };
+        let mut row = 0;
+        let cells = ["CPU", "GPU", "RAM"].map(|text| {
+            name(text, row);
+            let cells = [number(4, 1, row), number(5, 2, row), number(8, 3, row)];
             row += 1;
             cells
         });
+        let frames = [name("FPS", row), number(5, 2, row)];
         window.set_child(Some(&root));
-        window.connect_map(|window| {
-            if let Some(surface) = window.surface() { surface.set_input_region(&Region::create()); }
-        });
-        let readout = Rc::new(Self { window, root, cells });
+        let readout = Rc::new(Self { window, root, cells, frames });
         readout.show(None);
+        readout.show_frames(None);
+        readout.count_frames(false);
         readout
     }
 
@@ -157,6 +165,7 @@ impl Readout {
         }
     }
 
+    /// Dashes are better than old numbers.
     pub(super) fn show(&self, sensors: Option<&SensorSnapshot>) {
         for (cells, texts) in self.cells.iter().zip(texts(sensors)) {
             for (cell, text) in cells.iter().zip(texts) { cell.set_text(&text); }
@@ -167,19 +176,12 @@ impl Readout {
         }
     }
 
-    /// Read the sensors until the readout is closed.
-    pub(super) fn follow(self: &Rc<Self>, socket: PathBuf) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while weak.strong_count() > 0 {
-                let sensors = read_sensors(socket.clone()).await.ok();
-                let Some(open) = weak.upgrade() else { return };
-                // Dashes are better than old numbers.
-                open.show(sensors.as_ref());
-                drop(open);
-                glib::timeout_future(REFRESH).await;
-            }
-        });
+    pub(super) fn count_frames(&self, counted: bool) {
+        for label in &self.frames { label.set_visible(counted); }
+    }
+
+    pub(super) fn show_frames(&self, fps: Option<u32>) {
+        self.frames[1].set_text(&fps.map_or_else(|| "—".to_owned(), |fps| fps.to_string()));
     }
 }
 

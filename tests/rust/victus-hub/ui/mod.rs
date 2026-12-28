@@ -729,6 +729,33 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     panel.corners[0].emit_clicked();
     assert_eq!(chosen.get(), readout::Settings { pinned: false, corner: readout::Corner::BottomRight, background: 25 });
     assert!(!panel.background_row.get_visible());
+
+    let conf = scratch.join("overlay.conf");
+    let sampler = sampler::Sampler::new(scratch.join("daemon.sock"));
+    let graphs = graphs::Graphs::new(Rc::clone(&sampler), conf.clone());
+    panel.connect_graphs(&graphs);
+    panel.graph.emit_clicked();
+    assert!(panel.picker.borrow().is_some() && !graphs.open.get(), "an empty graph window opened");
+    let (_, _, checks) = graphs::picker(&graphs);
+    checks[0].set_active(true);
+    assert!(graphs.open.get() && graphs.root.parent().is_some());
+    let height = || graphs.root.measure(gtk4::Orientation::Vertical, -1).1;
+    let one = height();
+    checks[1].set_active(true);
+    checks[3].set_active(true);
+    assert!(height() >= one + 2 * 80, "the window did not grow with its graphs");
+    assert_eq!(sampler.keys(), ["cpu-temp", "cpu-usage", "gpu-temp"]);
+    checks[1].set_active(false);
+    graphs.pin.emit_clicked();
+    let saved = graphs::GraphSettings::load(&conf);
+    assert!(saved.pinned && saved.sensors == ["cpu-temp", "gpu-temp"]);
+    assert!(graphs.leave() && graphs.open.get() && graphs.root.parent().is_none(), "pinned graphs did not stay");
+    panel.connect_graphs(&graphs);
+    graphs.close.emit_clicked();
+    assert!(!graphs.open.get() && sampler.keys().is_empty(), "closed graphs still read the sensors");
+    assert_eq!(graphs::GraphSettings::load(&conf), graphs::GraphSettings { pinned: false, ..saved });
+    graphs.show();
+    assert!(!graphs.leave() && !graphs.open.get(), "graphs stayed without a pin");
     window.destroy();
     let _ = std::fs::remove_dir_all(scratch);
 }

@@ -157,14 +157,14 @@ pub struct Built {
     pub settings: Settings,
 }
 
-struct SensorMeta {
-    key: &'static str,
-    group: &'static str,
-    name: &'static str,
-    unit: &'static str,
+pub(crate) struct SensorMeta {
+    pub(crate) key: &'static str,
+    pub(crate) group: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) unit: &'static str,
     graphable: bool,
     min: f64,
-    max: f64,
+    pub(crate) max: f64,
 }
 
 const BASE_SENSORS: &[SensorMeta] = &[
@@ -181,6 +181,11 @@ const BASE_SENSORS: &[SensorMeta] = &[
     SensorMeta { key: "profile", group: "System", name: "System Profile", unit: "", graphable: false, min: 0.0, max: 2.0 },
     SensorMeta { key: "ram-usage", group: "Memory", name: "RAM Usage", unit: "GB", graphable: true, min: 0.0, max: 64.0 },
 ];
+
+/// Those the overlay offers. The extension has the same list.
+pub(crate) fn graphable_sensors() -> impl Iterator<Item = &'static SensorMeta> {
+    BASE_SENSORS.iter().filter(|meta| meta.graphable)
+}
 
 pub fn fan_pairs(modes: &[String]) -> Vec<(&'static str, &'static str, &'static str)> {
     const ALL: &[(&str, &str, &str)] = &[
