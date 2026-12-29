@@ -60,6 +60,8 @@ pub struct Runtime<P: Platform> {
     light_key_readings: u8,
     /// The desktop has switched the backlight off, for now.
     light_desktop_off: bool,
+    /// The level the desktop was last told.
+    light_told: Option<i32>,
     display_last_poll: f64,
     display_seen_lit: bool,
     display_dark: bool,
@@ -103,6 +105,7 @@ impl<P: Platform> Runtime<P> {
             light_last_state_poll: 0.0,
             light_key_readings: 0,
             light_desktop_off: false,
+            light_told: None,
             display_last_poll: 0.0,
             display_seen_lit: false,
             display_dark: false,
@@ -457,6 +460,7 @@ impl<P: Platform> Runtime<P> {
     pub fn resume(&mut self) {
         self.fan.state = LoopState::default();
         self.invalidate_lighting(true);
+        self.light_told = None;
         self.suspended = false;
         self.battery_check = 0.0;
         self.sync_gpu_policy();
@@ -707,6 +711,7 @@ impl<P: Platform> Runtime<P> {
             let _ = self.platform.keyboard_brightness(0);
             self.note_backlight(false, now);
             self.light_desktop_off = true;
+            self.light_told = None;
             return true;
         }
         if self.platform.keyboard_levels().iter().any(|level| *level > 0) {
@@ -722,6 +727,7 @@ impl<P: Platform> Runtime<P> {
     fn adopt_backlight(&mut self, on: bool) {
         log::info!("[keyboard-rgb] backlight key: {}", if on { "on" } else { "off" });
         self.light_key_readings = 0;
+        self.light_told = None;
         self.state.lighting.enabled = on;
         if on && self.state.lighting.brightness == 0 { self.state.lighting.brightness = 255; }
         self.persist();
@@ -738,6 +744,24 @@ impl<P: Platform> Runtime<P> {
     }
 
     pub fn lighting_tick(&mut self, now: f64) {
+        self.update_lighting(now);
+        self.tell_desktop();
+    }
+
+    /// Keep the desktop's idea of the level right. KDE and GNOME switch the
+    /// keyboard off while nobody is there and then set the level they knew
+    /// before: a wrong one would light a keyboard that is off.
+    fn tell_desktop(&mut self) {
+        if self.suspended || self.light_desktop_off || self.light_key_readings > 0 { return; }
+        let level = match (self.light_backlight_on, self.light_last_brightness) {
+            (Some(false), _) => 0,
+            (Some(true), Some(level)) => level,
+            _ => return,
+        };
+        if self.light_told.replace(level) != Some(level) { self.platform.keyboard_tell_desktop(level); }
+    }
+
+    fn update_lighting(&mut self, now: f64) {
         if self.suspended || self.follow_desktop(now) || self.follow_backlight_key(now) {
             return;
         }
