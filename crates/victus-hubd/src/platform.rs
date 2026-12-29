@@ -27,6 +27,9 @@ pub trait Platform: Send {
     /// The level Linux has for each keyboard LED, without asking the firmware.
     /// Desktops write it through UPower; the backlight key does not change it.
     fn keyboard_levels(&self) -> Vec<i32> { Vec::new() }
+    /// Tell the desktop which level the keyboard has now. It cannot see that by
+    /// itself, and brings back the level it knows after idling or sleep.
+    fn keyboard_tell_desktop(&mut self, _level: i32) {}
     /// Whether a display is lit. `None` when that is unknown.
     fn display_lit(&self) -> Option<bool> { None }
     fn manual_fan(&self) -> bool;
@@ -85,6 +88,8 @@ pub struct FakePlatform {
     pub backlight: Option<bool>,
     /// The LED level Linux reports, for keyboards with LEDs.
     pub led: Option<i32>,
+    /// The level the desktop believes the keyboard has.
+    pub desktop_level: i32,
     pub display: Option<bool>,
     pub keys: Vec<KeySpot>,
 }
@@ -112,6 +117,7 @@ impl Default for FakePlatform {
             battery: None,
             backlight: None,
             led: None,
+            desktop_level: 255,
             display: None,
             keys: Vec::new(),
         }
@@ -173,6 +179,9 @@ impl Platform for FakePlatform {
     }
     fn keyboard_levels(&self) -> Vec<i32> {
         self.led.into_iter().collect()
+    }
+    fn keyboard_tell_desktop(&mut self, level: i32) {
+        self.desktop_level = level;
     }
     fn display_lit(&self) -> Option<bool> {
         self.display

@@ -378,6 +378,19 @@ impl Platform for SysPlatform {
         self.led(None).unwrap_or_default().iter()
             .filter_map(|led| victus_hw::read_int(&led.join("brightness"))).map(|level| level as i32).collect()
     }
+    fn keyboard_tell_desktop(&mut self, level: i32) {
+        if self.per_key().is_some() { return; }
+        // UPower has one level for all keyboards, so leave it alone when it
+        // would switch somebody else's too.
+        let ours = keyboard_led_names(self.zone_count());
+        let Ok(entries) = std::fs::read_dir(&self.leds) else { return };
+        let names: Vec<_> = entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("kbd_backlight")).collect();
+        if names.is_empty() || names.iter().any(|name| !ours.contains(&name.as_str())) { return; }
+        if let Ok(bus) = gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>) {
+            tell_upower_keyboard_level(&bus, level);
+        }
+    }
     fn display_lit(&self) -> Option<bool> {
         victus_hw::display_lit(Path::new("/sys/class/drm"))
     }
@@ -553,6 +566,18 @@ pub fn firmware_profile_mismatch(class: &Path, index: i32) -> Option<String> {
     if !choices.split_whitespace().any(|name| mode(name) == Some(index)) { return None; }
     let current = read_text(&driver.join("profile"))?;
     (mode(&current)? != index).then_some(current)
+}
+
+/// Set UPower's keyboard level to what the LED has already. The LED driver does
+/// nothing for that, but UPower remembers it and tells KDE and GNOME. Without
+/// UPower there is nobody to tell.
+pub fn tell_upower_keyboard_level(bus: &gio::DBusConnection, level: i32) {
+    use gio::glib::variant::ToVariant;
+    if let Err(error) = bus.call_sync(Some("org.freedesktop.UPower"), "/org/freedesktop/UPower/KbdBacklight",
+        "org.freedesktop.UPower.KbdBacklight", "SetBrightness", Some(&(level,).to_variant()), None,
+        gio::DBusCallFlags::NO_AUTO_START, 1000, None::<&gio::Cancellable>) {
+        log::debug!("[keyboard-rgb] UPower was not told: {}", error.message());
+    }
 }
 
 /// Both names the power-profiles service answers to, with their object paths.

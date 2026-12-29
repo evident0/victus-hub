@@ -279,6 +279,53 @@ fn a_backlight_that_is_off_in_the_settings_is_not_the_desktops_doing() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// What KDE and GNOME do: off while nobody is there, then back to the level
+/// they knew before.
+fn desktop_idles(runtime: &mut Runtime<FakePlatform>, from: f64, sleep: bool) {
+    let known = runtime.platform.desktop_level;
+    let set = |runtime: &mut Runtime<FakePlatform>, level: i32| {
+        (runtime.platform.desktop_level, runtime.platform.led) = (level, Some(level));
+        if level > 0 { runtime.platform.backlight = Some(true); }
+    };
+    if known > 0 { set(runtime, 0); }
+    run_lighting(runtime, from, 10.0);
+    if sleep { runtime.prepare_sleep(); runtime.resume(); }
+    if known > 0 { set(runtime, known); }
+    run_lighting(runtime, from + 20.0, 10.0);
+}
+
+#[test]
+fn the_desktop_does_not_light_a_keyboard_that_is_off() {
+    let dir = offline_scratch("desktop-restore");
+    let mut runtime = runtime(&dir);
+    (runtime.platform.backlight, runtime.platform.led) = (Some(true), Some(255));
+    runtime.set_lighting(LightingSettings { enabled: false, ..LightingSettings::default() });
+    run_lighting(&mut runtime, 10.0, 5.0);
+    for (from, sleep) in [(20.0, false), (60.0, true), (100.0, true)] {
+        desktop_idles(&mut runtime, from, sleep);
+        assert_eq!((runtime.platform.backlight, runtime.platform.led), (Some(false), Some(0)));
+        assert!(!runtime.snapshot().lighting.enabled);
+    }
+
+    // One that is on comes back at its own level.
+    runtime.set_lighting(LightingSettings { brightness: 128, ..LightingSettings::default() });
+    run_lighting(&mut runtime, 140.0, 5.0);
+    assert_eq!(runtime.platform.desktop_level, 128);
+    for (from, sleep) in [(150.0, false), (190.0, true)] {
+        desktop_idles(&mut runtime, from, sleep);
+        assert_eq!((runtime.platform.backlight, runtime.platform.desktop_level), (Some(true), 128));
+        assert!(runtime.snapshot().lighting.enabled);
+    }
+
+    // The desktop's own slider still switches it on.
+    runtime.set_lighting(LightingSettings { enabled: false, ..LightingSettings::default() });
+    run_lighting(&mut runtime, 230.0, 5.0);
+    (runtime.platform.desktop_level, runtime.platform.led, runtime.platform.backlight) = (255, Some(255), Some(true));
+    run_lighting(&mut runtime, 240.0, 5.0);
+    assert!(runtime.snapshot().lighting.enabled);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn idle_dimming_is_not_mistaken_for_the_backlight_key() {
     let dir = offline_scratch("backlight-idle");
