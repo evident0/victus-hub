@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::sysfs::{hwmon_dirs, read_int, read_text};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct NvidiaFields {
     /// Not measured on purpose: no program uses the GPU and it may fall asleep.
     pub idle: bool,
@@ -39,21 +39,13 @@ impl NvidiaWanted {
     }
 
     pub fn any(self) -> bool { self != Self::default() }
-}
 
-impl Default for NvidiaFields {
-    fn default() -> Self {
+    /// What either of the two wants.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
         Self {
-            idle: false,
-            temp_c: None,
-            temp_source: String::new(),
-            power_w: None,
-            power_source: String::new(),
-            util_pct: None,
-            util_source: String::new(),
-            clock_mhz: None,
-            memory_used_gb: None,
-            memory_total_gb: None,
+            temperature: self.temperature || other.temperature, power: self.power || other.power,
+            utilization: self.utilization || other.utilization, clock: self.clock || other.clock, memory: self.memory || other.memory,
         }
     }
 }

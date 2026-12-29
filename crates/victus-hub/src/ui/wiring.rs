@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
@@ -18,7 +17,6 @@ use super::paint;
 use super::session::Session;
 use super::shell::{arm_tick, on_click, on_draw};
 use super::view::paint_chart;
-use crate::upsert_program_shortcut;
 
 pub(super) struct GraphPick {
     pub(super) key: String,
@@ -268,23 +266,14 @@ pub(super) fn save_shortcut(session: &Session, mods: &[i32], key: i32) {
         show_shortcut(session, None);
         return;
     }
-    let path = {
+    let saved = {
         let mut model = session.model.borrow_mut();
         model.host.shortcut_mods = mods.to_vec();
         model.host.shortcut_key = key;
-        if model.offline { PathBuf::new() } else { model.host.conf_path.clone() }
+        crate::persist::remember_shortcut(model.offline, &model.host.conf_path, mods, key)
     };
-    if !path.as_os_str().is_empty() {
-        let existing = std::fs::read_to_string(&path).unwrap_or_default();
-        let updated = upsert_program_shortcut(&existing, mods, key);
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-        }
-        let _ = std::fs::write(path, updated);
-    }
     show_shortcut(session, None);
+    super::view::note_save(session, saved);
 }
 
 pub(super) fn show_shortcut(session: &Session, override_text: Option<&str>) {

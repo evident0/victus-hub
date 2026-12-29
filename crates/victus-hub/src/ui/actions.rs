@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gtk4::glib::ControlFlow;
 use gtk4::prelude::*;
 use victus_core::{
-    fan_mode_steps, normalize_lighting_settings, parse_status_response, power_to_value, transact, validate_frequency,
+    normalize_lighting_settings, parse_status_response, power_to_value, transact, validate_frequency,
     validate_undervolt, UndervoltKind, FanMode, PowerPolicy, CURVE_RESPONSE_AGGRESSIVE,
 };
 
@@ -20,7 +20,7 @@ use super::shell::arm_tick;
 use super::view::refresh_view;
 use super::widgets;
 use super::wiring::show_shortcut;
-use crate::{connects_to_socket, fan_requests, Model};
+use crate::{connects_to_socket, fan_request, Model};
 
 pub(super) const PAGE_NAMES: [&str; 6] = ["home", "power", "fans", "keyboard", "sensors", "settings"];
 const DEBOUNCE: Duration = Duration::from_millis(250);
@@ -121,7 +121,7 @@ pub(super) fn show_page(session: &Session, page: usize) {
 
 pub(super) fn page_width(page: usize) -> i32 {
     match page {
-        2 | 3 | 4 => 700,
+        2..=4 => 700,
         _ => 480,
     }
 }
@@ -143,27 +143,10 @@ pub(super) fn apply_fan_mode(session: &Session, mode: FanMode) {
     let pending_curve = session.fan_at.get().is_some();
     session.fan_at.set(None);
     session.drag.set(None);
-    let requests = {
-        let model = session.model.borrow();
-        fan_requests(&model.state.fan, mode)
-    };
-    let mut ok = true;
-    for request in &requests {
-        if !commit(session, request) {
-            ok = false;
-            break;
-        }
-    }
-    if ok {
-        let saved = {
-            let mut model = session.model.borrow_mut();
-            if let Some(last) = fan_mode_steps(&model.state.fan, mode).last() {
-                model.state.fan = last.clone();
-            }
-            crate::persist::remember_fan(model.offline, &model.host.conf_path, &model.state.fan)
-        };
-        super::view::note_save(session, saved);
-    } else if pending_curve {
+    let config = session.model.borrow().state.fan.with_mode(mode);
+    let ok = commit(session, &fan_request(&config));
+    if ok { session.model.borrow_mut().state.fan = config; }
+    if ok || pending_curve {
         let saved = {
             let model = session.model.borrow();
             crate::persist::remember_fan(model.offline, &model.host.conf_path, &model.state.fan)
@@ -377,20 +360,16 @@ pub(super) fn control_result(session: &Session, kind: ControlRequest, result: Re
                 return;
             }
             session.applied_uv.set(Some((core, cache)));
-            let path = {
+            let saved = {
                 let mut model = session.model.borrow_mut();
                 model.host.undervolt = (core, cache);
-                if model.offline { PathBuf::new() } else { model.host.conf_path.clone() }
+                crate::persist::remember_undervolt(model.offline, &model.host.conf_path, core, cache)
             };
-            if !path.as_os_str().is_empty() {
-                let existing = std::fs::read_to_string(&path).unwrap_or_default();
-                if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
-                if let Err(error) = std::fs::write(&path, crate::upsert_undervolt(&existing, core, cache)) {
-                    session.built.power.uv_status.set_text(&format!("Undervolt applied; could not save offsets: {error}"));
-                    return;
-                }
-            }
-            session.built.power.uv_status.set_text(&format!("Undervolt applied: {}", victus_core::undervolt_text(undervolt_kind(session), core, cache)));
+            let applied = format!("Undervolt applied: {}", victus_core::undervolt_text(undervolt_kind(session), core, cache));
+            session.built.power.uv_status.set_text(&match saved {
+                Ok(()) => applied,
+                Err(error) => format!("{applied}. {error}"),
+            });
         }
     }
     show_status(session);

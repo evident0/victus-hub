@@ -17,49 +17,51 @@ pub enum Spot {
     TopLeft,
     Top,
     TopRight,
+    Left,
+    Right,
     BottomLeft,
     Bottom,
     BottomRight,
+    /// Where it was dropped, counted from the monitor's top left corner.
+    At(i32, i32),
 }
 
+/// The name of `Spot::At` in the settings, where its place has names of its own.
+const FREE: &str = "free";
+
 impl Spot {
-    pub(super) const ALL: [Self; 6] = [Self::TopLeft, Self::Top, Self::TopRight, Self::BottomLeft, Self::Bottom, Self::BottomRight];
+    /// The places the readout snaps to, and their names in the settings.
+    pub(crate) const EDGES: [(Self, &str); 8] = [
+        (Self::TopLeft, "top-left"), (Self::Top, "top"), (Self::TopRight, "top-right"), (Self::Left, "left"), (Self::Right, "right"),
+        (Self::BottomLeft, "bottom-left"), (Self::Bottom, "bottom"), (Self::BottomRight, "bottom-right"),
+    ];
 
-    pub fn is_left(self) -> bool { matches!(self, Self::TopLeft | Self::BottomLeft) }
-    pub fn is_right(self) -> bool { matches!(self, Self::TopRight | Self::BottomRight) }
-    pub fn is_bottom(self) -> bool { matches!(self, Self::BottomLeft | Self::Bottom | Self::BottomRight) }
-
-    fn key(self) -> &'static str {
+    /// -1 is left or top, 0 the middle, and 1 right or bottom.
+    pub(super) fn sides(self) -> (i32, i32) {
         match self {
-            Self::TopLeft => "top-left",
-            Self::Top => "top",
-            Self::TopRight => "top-right",
-            Self::BottomLeft => "bottom-left",
-            Self::Bottom => "bottom",
-            Self::BottomRight => "bottom-right",
+            Self::TopLeft | Self::At(..) => (-1, -1),
+            Self::Top => (0, -1),
+            Self::TopRight => (1, -1),
+            Self::Left => (-1, 0),
+            Self::Right => (1, 0),
+            Self::BottomLeft => (-1, 1),
+            Self::Bottom => (0, 1),
+            Self::BottomRight => (1, 1),
         }
     }
 
-    pub(super) fn arrow(self) -> &'static str {
-        match self {
-            Self::TopLeft => "↖",
-            Self::Top => "↑",
-            Self::TopRight => "↗",
-            Self::BottomLeft => "↙",
-            Self::Bottom => "↓",
-            Self::BottomRight => "↘",
-        }
+    fn load(file: &glib::KeyFile) -> Option<Self> {
+        let name = file.string(GROUP, "corner").ok()?;
+        if name == FREE { return Some(Self::At(file.integer(GROUP, "x").ok()?, file.integer(GROUP, "y").ok()?)); }
+        Self::EDGES.into_iter().find(|(_, key)| *key == name).map(|(spot, _)| spot)
     }
 
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            Self::TopLeft => "Top left",
-            Self::Top => "Top",
-            Self::TopRight => "Top right",
-            Self::BottomLeft => "Bottom left",
-            Self::Bottom => "Bottom",
-            Self::BottomRight => "Bottom right",
+    fn save(self, file: &glib::KeyFile) {
+        if let Self::At(x, y) = self {
+            file.set_integer(GROUP, "x", x);
+            file.set_integer(GROUP, "y", y);
         }
+        file.set_string(GROUP, "corner", Self::EDGES.into_iter().find(|(spot, _)| *spot == self).map_or(FREE, |(_, key)| key));
     }
 }
 
@@ -228,7 +230,7 @@ impl Settings {
         let default = Self::default();
         Self {
             pinned: file.boolean(GROUP, "pinned").unwrap_or(default.pinned),
-            spot: choice(&file, "corner", &Spot::ALL, Spot::key).unwrap_or(default.spot),
+            spot: Spot::load(&file).unwrap_or(default.spot),
             background: file.integer(GROUP, "background").ok().filter(|value| BACKGROUNDS.contains(value)).unwrap_or(default.background),
             layout: choice(&file, "layout", &Layout::ALL, Layout::key).unwrap_or(default.layout),
             size: choice(&file, "size", &TextSize::ALL, TextSize::key).unwrap_or(default.size),
@@ -241,7 +243,7 @@ impl Settings {
     pub(crate) fn save(self, path: &Path) -> Result<(), String> {
         write_settings(path, |file| {
             file.set_boolean(GROUP, "pinned", self.pinned);
-            file.set_string(GROUP, "corner", self.spot.key());
+            self.spot.save(file);
             file.set_integer(GROUP, "background", self.background);
             file.set_string(GROUP, "layout", self.layout.key());
             file.set_string(GROUP, "size", self.size.key());

@@ -1,5 +1,4 @@
 use super::*;
-use crate::tray::fan_mode_key;
 
 #[test]
 fn streamed_state_preserves_capabilities() {
@@ -32,20 +31,7 @@ fn initial_state_reads_profile_and_capabilities() {
     assert_eq!(state.profile, Some(0));
     assert_eq!(state.fan_mode, FanMode::Max);
     assert_eq!(state.fan_modes, ["auto", "max"]);
-    assert_eq!(fan_mode_key(state.fan_mode), "max");
-}
-
-#[test]
-fn fan_requests_keep_daemon_transition_order() {
-    let requests = fan_requests(&FanConfig::default(), FanMode::Max);
-    assert_eq!(requests.len(), 3);
-    assert!(
-        requests
-            .iter()
-            .all(|(request, _)| request.starts_with("fan-config\t"))
-    );
-    assert!(requests[1].0.contains("\"manual_preset\":\"max\""));
-    assert!(requests[2].0.contains("\"custom_curve_enabled\":false"));
+    assert_eq!(state.fan_mode.key(), "max");
 }
 
 #[test]

@@ -8,10 +8,8 @@ fn status_and_power_lines_round_trip() {
     assert!(parse_status_response("ERR\tdenied\n").is_err());
     let line = CpuPowerSample::Watts { watts: 12.5, source: "victus-hubd RAPL".into() }.format_line();
     assert_eq!(line, "OK\t12.5\tvictus-hubd RAPL\n");
-    match parse_cpu_power_response("SAMPLING\tvictus-hubd RAPL\n").unwrap() {
-        CpuPowerSample::Sampling { source } => assert_eq!(source, "victus-hubd RAPL"),
-        other => panic!("{other:?}"),
-    }
+    let line = CpuPowerSample::Sampling { source: "victus-hubd RAPL".into() }.format_line();
+    assert_eq!(line, "SAMPLING\tvictus-hubd RAPL\n");
 }
 
 #[test]

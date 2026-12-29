@@ -1,11 +1,18 @@
 //! Page trees. Callbacks are attached after the session exists.
 
-use gtk4::prelude::*;
-use gtk4::{Align, Box, Button, DrawingArea, DropDown, Entry, Grid, Label, ListBox, Orientation, Scale, SelectionMode, SpinButton, Stack, Switch};
-use victus_core::{effects_for_zone_count, UndervoltKind, CURVE_OFFSET_MIN, ExtraSensor, PROGRAM_VERSION};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
+
+use gtk4::prelude::*;
+use gtk4::{
+    Align, Box, Button, DrawingArea, DropDown, Entry, Grid, Label, ListBox, Orientation, Scale, SelectionMode,
+    SpinButton, Stack, Switch,
+};
+use victus_core::{
+    effects_for_zone_count, ExtraSensor, UndervoltKind, CURVE_OFFSET_MIN, POWER_MAX_MW, POWER_MIN_MW, PROGRAM_VERSION,
+    RYZENADJ_MAX_MW, RYZENADJ_TCTL_MAX_C, TCTL_TEMP_MIN_C,
+};
 
 use super::widgets::{self, accent, column, head, metric, pill, settings_row, slider, stack_page, Slider};
 
@@ -30,7 +37,6 @@ pub struct Home {
     pub mini: DrawingArea,
     pub footer_left: Label,
     pub footer_right: Label,
-    pub mux_wrap: Box,
     pub mux_buttons: Vec<Button>,
     pub gpu_name: Label,
 }
@@ -47,7 +53,6 @@ pub struct Power {
     pub tctl: Slider,
     pub reapply: Slider,
     pub apply: Button,
-    pub freq_wrap: Box,
     pub freq_sliders: Box,
     pub freq_min: Slider,
     pub freq_max: Slider,
@@ -397,7 +402,6 @@ fn home(model: &crate::Model) -> (Box, Home) {
         mini,
         footer_left,
         footer_right,
-        mux_wrap,
         mux_buttons,
         gpu_name,
     };
@@ -484,10 +488,13 @@ fn power(intel: bool, undervolt: Option<UndervoltKind>) -> (Box, Power) {
     note.set_xalign(0.0);
     note.set_margin_top(8);
     page.append(&note);
-    let stapm = slider("STAPM", 15.0, 120.0, 1.0);
-    let fast = slider(if intel { "PL2 (short)" } else { "Fast" }, 15.0, 120.0, 1.0);
-    let slow = slider(if intel { "PL1 (long)" } else { "Slow" }, 15.0, 120.0, 1.0);
-    let tctl = slider("Tctl", 75.0, 100.0, 1.0);
+    // What the daemon accepts, which is less for ryzenadj.
+    let lowest = f64::from(POWER_MIN_MW) / 1000.0;
+    let highest = f64::from(if intel { POWER_MAX_MW } else { RYZENADJ_MAX_MW }) / 1000.0;
+    let stapm = slider("STAPM", lowest, highest, 1.0);
+    let fast = slider(if intel { "PL2 (short)" } else { "Fast" }, lowest, highest, 1.0);
+    let slow = slider(if intel { "PL1 (long)" } else { "Slow" }, lowest, highest, 1.0);
+    let tctl = slider("Tctl", f64::from(TCTL_TEMP_MIN_C), f64::from(RYZENADJ_TCTL_MAX_C), 1.0);
     let reapply = slider("Reapply", 1.0, 120.0, 1.0);
     stapm.row.set_visible(!intel);
     tctl.row.set_visible(!intel);
@@ -554,7 +561,7 @@ fn power(intel: bool, undervolt: Option<UndervoltKind>) -> (Box, Power) {
     let spacer = Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
     page.append(&spacer);
-    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_wrap, freq_sliders, freq_min, freq_max, freq_note, freq_apply, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
+    let power = Power { head_status, status, enabled, note, limits, stapm, fast, slow, tctl, reapply, apply, freq_sliders, freq_min, freq_max, freq_note, freq_apply, uv_wrap, uv_core, uv_cache, uv_apply, uv_status };
     (page, power)
 }
 

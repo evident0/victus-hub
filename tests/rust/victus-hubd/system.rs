@@ -27,7 +27,7 @@ fn host_readers_use_the_scratch_tree() {
     std::fs::create_dir_all(&supply).unwrap();
     std::fs::write(supply.join("type"), "Mains\n").unwrap();
     std::fs::write(supply.join("online"), "0\n").unwrap();
-    assert_eq!(ac_online(&root.join("power_supply")), Some(false));
+    assert_eq!(victus_hw::ac_online(&root.join("power_supply")), Some(false));
     let pci = root.join("pci/0000:01:00.0");
     std::fs::create_dir_all(&pci).unwrap();
     std::fs::write(pci.join("vendor"), "0x10de\n").unwrap();
@@ -50,13 +50,13 @@ fn ac_online_follows_mains_then_battery_status() {
     std::fs::create_dir_all(supply.join("AC")).unwrap();
     std::fs::write(supply.join("AC/type"), "Mains\n").unwrap();
     std::fs::write(supply.join("AC/online"), "1\n").unwrap();
-    assert_eq!(ac_online(&supply), Some(true));
+    assert_eq!(victus_hw::ac_online(&supply), Some(true));
     std::fs::remove_dir_all(supply.join("AC")).unwrap();
     std::fs::create_dir_all(supply.join("BAT0")).unwrap();
     std::fs::write(supply.join("BAT0/type"), "Battery\n").unwrap();
     for (status, expected) in [("Discharging", Some(false)), ("Full", Some(true)), ("Charging", Some(true)), ("Not charging", Some(true)), ("Unknown", None)] {
         std::fs::write(supply.join("BAT0/status"), status).unwrap();
-        assert_eq!(ac_online(&supply), expected, "{status}");
+        assert_eq!(victus_hw::ac_online(&supply), expected, "{status}");
     }
     std::fs::write(root.join("cpuinfo"), "vendor_id : GenuineIntel\n").unwrap();
     assert!(cpu_is_intel(&root.join("cpuinfo")));

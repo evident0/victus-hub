@@ -133,3 +133,24 @@ fn the_readout_gets_clocks_and_video_memory() {
     assert_eq!((asleep.cpu_clock_mhz, asleep.gpu_clock_mhz, asleep.gpu_memory_used_gb), (Some(4200.0), None, None));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn usage_is_measured_over_a_useful_time() {
+    use std::time::Duration;
+    let root = offline_scratch("cpu-usage");
+    let stat = root.join("stat");
+    let write = |busy: u64, idle: u64| fs::write(&stat, format!("cpu {busy} 0 0 {idle} 0 0 0 0 0 0\n")).unwrap();
+    let (mut sampler, start) = (SensorSampler::default(), Instant::now());
+    write(100, 100);
+    assert_eq!(sampler.cpu_usage(&stat, start), None);
+    write(125, 175);
+    assert_eq!(sampler.cpu_usage(&stat, start + Duration::from_secs(1)), Some(25.0));
+    // Another program asks in between, and must not leave this one a moment.
+    write(126, 175);
+    assert_eq!(sampler.cpu_usage(&stat, start + Duration::from_millis(1010)), Some(25.0));
+    write(175, 225);
+    assert_eq!(sampler.cpu_usage(&stat, start + Duration::from_secs(2)), Some(50.0));
+    write(9000, 300);
+    assert_eq!(sampler.cpu_usage(&stat, start + Duration::from_secs(3600)), None, "the usage of the last hour");
+    let _ = fs::remove_dir_all(root);
+}

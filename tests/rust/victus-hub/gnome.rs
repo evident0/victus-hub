@@ -1,9 +1,10 @@
 use super::*;
 use crate::ui::graphs::GraphSettings;
 use crate::ui::frames::FrameTimes;
+use crate::ui::readout_place::{beside, drag, place, Area};
 use crate::ui::readout::{rows, Item, Items, Layout, Level, Settings, Spot, TextSize};
 use serde_json::{json, Value};
-use victus_core::{snapshot_to_value, config_to_value, fan_mode_steps, FanConfig, FanMode, SensorSnapshot};
+use victus_core::{snapshot_to_value, config_to_value, FanConfig, FanMode, SensorSnapshot};
 
 #[test]
 fn installing_writes_the_extension_and_updates_an_old_one() {
@@ -89,6 +90,33 @@ fn frame_cases() -> Value {
     }).collect()
 }
 
+/// Readouts of some sizes that are placed and dragged.
+fn place_cases() -> Value {
+    let corner = |spot: Spot, (x, y): (i32, i32)| {
+        let name = Spot::EDGES.into_iter().find(|(edge, _)| *edge == spot).map_or("free", |(_, name)| name);
+        json!({"corner": name, "x": x, "y": y})
+    };
+    let mut cases = Vec::new();
+    for monitor in [(1919, 1080), (2560, 1441)] {
+        for size in [(259, 281), (904, 58), (2100, 60)] {
+            let panel = Area { x: 1515, y: 24, width: 380, height: 541 };
+            let free = [Spot::At(0, 0), Spot::At(1700, 400), Spot::At(9000, 9000)];
+            for spot in Spot::EDGES.into_iter().map(|(spot, _)| spot).chain(free) {
+                let at = place(spot, size, monitor);
+                let own = if let Spot::At(x, y) = spot { (x, y) } else { (0, 0) };
+                let moves = [(3.0, -5.4), (-28.0, 9.0), (-60.0, 70.0), (300.0, 10.0), (-820.0, -380.0), (4000.0, 4000.0)].map(|by| {
+                    let moved = drag(at, by, size, monitor);
+                    let after = corner(moved.spot, moved.at);
+                    json!({"by": by, "corner": after["corner"], "at": moved.at, "outline": moved.outline})
+                });
+                cases.push(json!({"spot": corner(spot, own), "size": size, "monitor": monitor,
+                    "at": at, "panel": [panel.x, panel.y, panel.width, panel.height], "beside": beside(at, size, &[panel]), "moves": moves}));
+            }
+        }
+    }
+    Value::Array(cases)
+}
+
 /// The extension has its own copy of the fan modes, the sensors and the
 /// settings of the readout and graphs, which have to agree with ours. Needs gjs.
 #[test]
@@ -99,9 +127,9 @@ fn the_extension_agrees_with_this_program() {
     let start = FanConfig { min_fan_change_pct: 4.0, ..FanConfig::default() };
     let mut cases = Vec::new();
     for (_, from) in modes {
-        let from = fan_mode_steps(&start, from).pop().unwrap();
+        let from = start.with_mode(from);
         for (name, to) in modes {
-            let expected = config_to_value(&fan_mode_steps(&from, to).pop().unwrap());
+            let expected = config_to_value(&from.with_mode(to));
             cases.push(json!({"start": config_to_value(&from), "mode": name, "expected": expected}));
         }
     }
@@ -110,6 +138,7 @@ fn the_extension_agrees_with_this_program() {
         import * as Settings from './settings.js';
         import {{SENSORS}} from './sensors.js';
         import {{FrameTimes}} from './fps.js';
+        import {{beside, drag, place}} from './place.js';
         const same = (a, b) => {{ if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${{JSON.stringify(a)}} is not ${{JSON.stringify(b)}}`); }};
         for (const {{start, mode, expected}} of {cases}) {{
             const result = withFanMode(start, mode);
@@ -127,6 +156,14 @@ fn the_extension_agrees_with_this_program() {
             same(Settings.readoutRows(show, sensors, '17:05').map(({{name, value, level, details}}) => [name, value, level, details]), rows);
             same([...Settings.sensorKeys(show)].sort(), keys.sort());
         }}
+        for (const {{spot, size, monitor, at, panel, beside: moved, moves}} of {places}) {{
+            same(place(spot, size, monitor), at);
+            same(beside(at, size, [panel]), moved);
+            for (const {{by, corner, at: end, outline}} of moves) {{
+                const result = drag(at, by, size, monitor);
+                same([result.corner, result.at, result.outline], [corner, end, outline]);
+            }}
+        }}
         const close = (a, b) => {{ if (a !== b && !(Math.abs(a - b) < 1e-6)) throw new Error(`${{a}} is not ${{b}}`); }};
         for (const {{times, now, fps, low, graph}} of {games}) {{
             const frames = new FrameTimes();
@@ -139,8 +176,8 @@ fn the_extension_agrees_with_this_program() {
         }}
         const sensors = {{cpu_temp_c: 71.6, cpu_usage_pct: 43.2, cpu_power: ['38.4 W', ''], gpu_temp_c: null, gpu_usage_pct: null,
             gpu_power: ['Unavailable', ''], ram_usage_pct: 61, ram_used_gb: 9.12}};
-        same(Settings.load(), {{pinned: true, corner: 'bottom', background: 50, layout: 'line', size: 'large', show: ['cpu', 'time']}});
-        Settings.save({{pinned: false, corner: 'top-right', background: 0, layout: 'card', size: 'small', show: ['fps', 'vram']}});
+        same(Settings.load(), {{pinned: true, corner: 'bottom', x: 0, y: 0, background: 50, layout: 'line', size: 'large', show: ['cpu', 'time']}});
+        await Settings.save({{pinned: false, corner: 'free', x: 640, y: 12, background: 0, layout: 'card', size: 'small', show: ['fps', 'vram']}});
         same(SENSORS.map(({{key, name, unit, max}}) => [key, name, unit, max]), {sensors});
         const reading = {{...sensors, cpu_temp: ['71.6 C', ''], pwm_value: ['120 / 255', '']}};
         const find = key => SENSORS.find(sensor => sensor.key === key);
@@ -148,9 +185,11 @@ fn the_extension_agrees_with_this_program() {
             [71.6, 38.4, null, null, 120, 9.12, null]);
         same([find('cpu-temp').text(reading), find('cpu-fan').text(reading)], ['71.6 °C', '—']);
         same(Settings.loadGraphs(), {{sensors: ['cpu-temp', 'gpu-fan'], shown: true, pinned: true, x: 1, y: 2, width: 300, height: 50}});
-        Settings.saveGraphs({{sensors: ['ram-usage'], shown: true, pinned: false, x: 3.4, y: 4, width: 500, height: 90}});
+        // Each of these has to wait for the one before.
+        Settings.saveGraphs({{sensors: [], shown: false, pinned: true, x: 9, y: 9, width: 300, height: 50}});
+        await Settings.saveGraphs({{sensors: ['ram-usage'], shown: true, pinned: false, x: 3.4, y: 4, width: 500, height: 90}});
         print('passed');
-    ", cases = Value::Array(cases), sensors = sensor_list(), readouts = readout_cases(), games = frame_cases());
+    ", cases = Value::Array(cases), sensors = sensor_list(), readouts = readout_cases(), games = frame_cases(), places = place_cases());
     fs::write(root.join("test.js"), script).unwrap();
     // Both programs have to understand each other's file.
     let conf = root.join("victus-hub/overlay.conf");
@@ -163,7 +202,7 @@ fn the_extension_agrees_with_this_program() {
         Ok(output) => {
             assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "passed", "{}", String::from_utf8_lossy(&output.stderr));
             assert_eq!(Settings::load(&conf), Settings {
-                pinned: false, spot: Spot::TopRight, background: 0, layout: Layout::Card, size: TextSize::Small, show: Items::of(&[Item::Fps, Item::Vram]),
+                pinned: false, spot: Spot::At(640, 12), background: 0, layout: Layout::Card, size: TextSize::Small, show: Items::of(&[Item::Fps, Item::Vram]),
             });
             assert_eq!(GraphSettings::load(&conf), GraphSettings { sensors: vec!["ram-usage"], shown: true, pinned: false, x: 3, y: 4, width: 500, height: 90 });
         }

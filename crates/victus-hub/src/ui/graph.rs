@@ -91,12 +91,6 @@ impl Charts {
         }
     }
 
-    pub fn hide_all(&self) {
-        for chart in self.windows.borrow().values() {
-            chart.window.set_visible(false);
-        }
-    }
-
     pub fn show_all(&self) {
         for chart in self.windows.borrow().values() {
             chart.window.set_visible(true);

@@ -15,5 +15,11 @@ fn two_samples_become_watts_inside_the_scratch_tree() {
         CpuPowerSample::Watts { watts, .. } => assert!((watts - 2.0).abs() < 1e-9),
         other => panic!("{other:?}"),
     }
+    // Another program asks right after this one.
+    std::fs::write(package.join("energy_uj"), "3100000\n").unwrap();
+    assert!(matches!(sampler.read(&root, Duration::from_millis(1005)), CpuPowerSample::Watts { watts, .. } if (watts - 2.0).abs() < 1e-9));
+    std::fs::write(package.join("energy_uj"), "9000000\n").unwrap();
+    assert!(matches!(sampler.read(&root, Duration::from_secs(3)), CpuPowerSample::Watts { watts, .. } if (watts - 3.0).abs() < 1e-9));
+    assert!(matches!(sampler.read(&root, Duration::from_secs(3600)), CpuPowerSample::Sampling { .. }), "the power of the last hour");
     let _ = std::fs::remove_dir_all(root);
 }

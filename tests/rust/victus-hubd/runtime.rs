@@ -566,7 +566,7 @@ fn each_power_mode_can_remember_its_fan_mode() {
     let dir = offline_scratch("fan-modes");
     let mut runtime = runtime(&dir);
     let choose = |runtime: &mut Runtime<FakePlatform>, mode: FanMode| {
-        for config in fan_mode_steps(&runtime.snapshot().fan, mode) { runtime.set_fan_config(config); }
+        runtime.set_fan_config(runtime.snapshot().fan.with_mode(mode));
     };
     let mode = |runtime: &Runtime<FakePlatform>| FanMode::from_config(&runtime.snapshot().fan);
     // Off, the fan mode stays the same everywhere.

@@ -31,8 +31,7 @@ pub(super) fn begin_fan_drag(session: &Session, x: f64, y: f64) {
     let plot = plot_for(session);
     let index = with_points(session, |points| {
         plot.nearest(points, x, y).or_else(|| {
-            let (temp, speed) = plot.temp_speed(x, y);
-            paint::insert_point(points, temp, speed)
+            paint::insert_point(points, plot.temp_speed(x, y).0)
         })
     });
     session.drag.set(index);

@@ -1,10 +1,12 @@
-use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+use serde_json::Value;
 use victus_core::{
     config_from_value, format_sensors_response, format_status, lighting_from_value, match_request, parse_ints,
-    parse_json_object, power_from_value, unknown_sensor_keys, validate_frequency, validate_intel_power,
-    validate_ryzenadj, validate_shortcut, validate_undervolt, validate_curve_offset, UndervoltKind, HubError, HubResult, SensorSnapshot, valid_battery_limit, GPU_POWER_LEVELS, GPU_QUERY_KEYS, POWER_GAIN_MAX_W,
+    parse_json_object, power_from_value, unknown_sensor_keys, valid_battery_limit, validate_curve_offset,
+    validate_frequency, validate_intel_power, validate_ryzenadj, validate_shortcut, validate_undervolt, HubError,
+    HubResult, SensorSnapshot, UndervoltKind, GPU_POWER_LEVELS, GPU_QUERY_KEYS, POWER_GAIN_MAX_W,
 };
 
 use crate::auth::Peer;
@@ -113,7 +115,7 @@ fn handle<P: Platform>(runtime: &mut Runtime<P>, peer: &Peer, prefix: &str, body
             let value = parse_json_object(body, "power-config")?;
             Ok(ok(&runtime.set_power(power_from_value(Some(&value)))))
         }
-        "cpu-frequency-config" => cpu_frequency_config(runtime, body),
+        "cpu-frequency-config" => Ok(ok(&runtime.set_cpu_frequency(frequency_limits(body)?)?)),
         "battery-power-save\t" => Ok(ok(&runtime.set_battery_power_save(one_int(body, "battery-power-save")? != 0))),
         "hardware-shortcuts\t" => Ok(ok(&runtime.set_hardware_shortcuts(one_int(body, "hardware-shortcuts")? != 0))),
         "program-shortcut\t" => program_shortcut(runtime, peer, body),
@@ -152,10 +154,7 @@ pub fn dispatch_with_workers<P: Platform>(
         let Some((prefix, body)) = match_request(request.trim_end_matches(['\n', '\r'])) else { return Ok(None) };
         match prefix {
             "sensors" => {
-                let keys: Vec<String> = body.trim().trim_matches('\t').split(',').map(str::trim)
-                    .filter(|key| !key.is_empty()).map(str::to_owned).collect();
-                let unknown = unknown_sensor_keys(&keys);
-                if !unknown.is_empty() { return Err(HubError::new(format!("unknown sensors: {}", unknown.join(", ")))); }
+                let keys = sensor_keys(body)?;
                 let disable = runtime.lock().expect("runtime lock").nvidia_queries_disabled();
                 let snap = sampler.lock().expect("sensor worker").sensors(&keys, disable);
                 Ok(Some(format_sensors_response(&snap)))
@@ -176,12 +175,7 @@ pub fn dispatch_with_workers<P: Platform>(
                 Ok(Some(ok(&message)))
             }
             "cpu-frequency-config" => {
-                let body = body.trim_start_matches('\t').trim();
-                let limits = if body.is_empty() { None } else {
-                    let values = parse_ints(body, 2, "expected minimum and maximum in kHz")?;
-                    validate_frequency(values[0], values[1])?;
-                    Some((values[0], values[1]))
-                };
+                let limits = frequency_limits(body)?;
                 let mut worker = commands.lock().expect("command worker");
                 if let Some((minimum, maximum)) = limits { worker.cpu_frequency(minimum, maximum)?; }
                 runtime.lock().expect("runtime lock").remember_cpu_frequency(limits);
@@ -206,7 +200,6 @@ pub fn dispatch_with_workers<P: Platform>(
                 let message = match prefix {
                     "power-limits\t" => { validate_ryzenadj(values[0], values[1], values[2], values[3])?; worker.ryzenadj(values[0], values[1], values[2], values[3])? }
                     "intel-power-limits\t" => { validate_intel_power(values[0], values[1])?; worker.intel_power(values[0], values[1])? }
-
                     _ => { validate_frequency(values[0], values[1])?; worker.cpu_frequency(values[0], values[1])? }
                 };
                 Ok(Some(ok(&message)))
@@ -250,16 +243,19 @@ fn byte(value: i32) -> HubResult<u8> {
     u8::try_from(value).map_err(|_| HubError::new("color channel out of range"))
 }
 
-fn cpu_frequency_config<P: Platform>(runtime: &mut Runtime<P>, body: &str) -> HubResult<String> {
-    let body = body.trim_start_matches('\t').trim();
-    if body.is_empty() {
-        return Ok(ok(&runtime.set_cpu_frequency(None)?));
-    }
+/// Minimum and maximum in kHz. Without them the limits are to be forgotten.
+fn frequency_limits(body: &str) -> HubResult<Option<(i32, i32)>> {
+    let body = body.trim();
+    if body.is_empty() { return Ok(None); }
     let values = parse_ints(body, 2, "expected 2 integers (minimum, maximum in kHz)")?;
-    if !(0 < values[0] && values[0] <= values[1]) {
-        return Err(HubError::new("invalid frequency range"));
-    }
-    Ok(ok(&runtime.set_cpu_frequency(Some((values[0], values[1])))?))
+    validate_frequency(values[0], values[1])?;
+    Ok(Some((values[0], values[1])))
+}
+
+fn sensor_keys(body: &str) -> HubResult<Vec<String>> {
+    let keys: Vec<String> = body.split(',').map(str::trim).filter(|key| !key.is_empty()).map(str::to_owned).collect();
+    let unknown = unknown_sensor_keys(&keys);
+    if unknown.is_empty() { Ok(keys) } else { Err(HubError::new(format!("unknown sensors: {}", unknown.join(", ")))) }
 }
 
 fn program_shortcut<P: Platform>(runtime: &mut Runtime<P>, peer: &Peer, body: &str) -> HubResult<String> {
@@ -295,16 +291,7 @@ fn undervolt_values(prefix: &str, body: &str, kind: Option<UndervoltKind>) -> Hu
 }
 
 fn sensors<P: Platform>(runtime: &mut Runtime<P>, body: &str) -> HubResult<String> {
-    let raw = body.trim().trim_matches('\t');
-    let keys: Vec<String> = if raw.is_empty() {
-        Vec::new()
-    } else {
-        raw.split(',').map(str::trim).filter(|key| !key.is_empty()).map(str::to_owned).collect()
-    };
-    let unknown = unknown_sensor_keys(&keys);
-    if !unknown.is_empty() {
-        return Err(HubError::new(format!("unknown sensors: {}", unknown.join(", "))));
-    }
+    let keys = sensor_keys(body)?;
     if keys.is_empty() {
         if !runtime.fan_needs_gpu_temp() {
             runtime.platform.release_gpu();

@@ -259,6 +259,14 @@ pub fn migrated_state(text: &str, fan: Option<&Value>, intel: bool) -> Option<Da
     let mut state = state_from_value(&state);
     if intel {
         state.power.fast_limit = state.power.fast_limit.max(state.power.slow_limit);
+    } else {
+        // Old versions offered more than ryzenadj accepts. One such value must not
+        // keep all the other settings from being taken over.
+        let power = &mut state.power;
+        for limit in [&mut power.stapm_limit, &mut power.fast_limit, &mut power.slow_limit] {
+            *limit = (*limit).min(crate::RYZENADJ_MAX_MW);
+        }
+        power.tctl_temp = power.tctl_temp.min(crate::RYZENADJ_TCTL_MAX_C);
     }
     Some(state)
 }

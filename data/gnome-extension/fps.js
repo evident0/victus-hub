@@ -8,24 +8,76 @@ import GLib from 'gi://GLib';
 const KEPT = 60000;
 /** Without a frame for this long, nothing is being drawn. */
 const STILL = 1500;
+/** Longer is a loading screen, not a frame. */
+const LONGEST = 1000;
 /** One percent of fewer frames would rest on a handful of them. */
 const LEAST_FOR_LOW = 500;
 /** Each slice of the graph is a tenth of a second. */
 export const SLICES = 100;
 const SLICE = 100;
+/** A minute at 600 FPS. Of a faster game, only the newest frames are kept. */
+const MOST = 36000;
+/** Frame lengths are counted in steps of a fiftieth of a millisecond. */
+const STEPS = 50;
 
-/** When the last frames came, in milliseconds. */
+/**
+ * When the last frames came, in milliseconds. The desktop cannot draw while
+ * this runs, so nothing here goes through the whole minute: each length is
+ * counted when its frame comes, and taken back when the frame is too old.
+ */
 export class FrameTimes {
     constructor() {
-        this._times = [];
-    }
-
-    add(time) {
-        this._times.push(time);
+        // A ring, so that nothing is allocated for a frame.
+        this._times = new Float64Array(MOST);
+        this._counts = new Uint32Array(LONGEST * STEPS + 1);
+        this.clear();
     }
 
     clear() {
-        this._times = [];
+        this._first = 0;
+        this._size = 0;
+        this._lengths = 0;
+        this._counts.fill(0);
+    }
+
+    _at(index) {
+        return this._times[(this._first + index) % MOST];
+    }
+
+    /** Count the length of the frame at `index`, or take it back. */
+    _count(index, by) {
+        const length = this._at(index) - this._at(index - 1);
+        if (length < 0 || length >= LONGEST)
+            return;
+        this._counts[Math.round(length * STEPS)] += by;
+        this._lengths += by;
+    }
+
+    _drop() {
+        if (this._size > 1)
+            this._count(1, -1);
+        this._first = (this._first + 1) % MOST;
+        this._size--;
+    }
+
+    add(time) {
+        if (this._size === MOST)
+            this._drop();
+        this._times[(this._first + this._size) % MOST] = time;
+        this._size++;
+        if (this._size > 1)
+            this._count(this._size - 1, 1);
+    }
+
+    /** The length that 99 % of the frames do not exceed. */
+    _slow() {
+        let left = this._lengths - Math.floor(this._lengths * 99 / 100);
+        for (let step = this._counts.length - 1; step > 0; step--) {
+            left -= this._counts[step];
+            if (left <= 0)
+                return step / STEPS;
+        }
+        return 0;
     }
 
     /**
@@ -33,39 +85,30 @@ export class FrameTimes {
      * reach, and the slowest frame in each slice of the last ten seconds.
      */
     read(now) {
-        const old = this._times.findIndex(time => time >= now - KEPT);
-        if (old !== 0)
-            this._times.splice(0, old < 0 ? this._times.length : old);
-        const times = this._times;
-        const newest = times.at(-1);
-        if (times.length < 2 || now - newest > STILL)
+        while (this._size > 0 && this._at(0) < now - KEPT)
+            this._drop();
+        const last = this._size - 1;
+        const newest = last < 0 ? 0 : this._at(last);
+        if (last < 1 || now - newest > STILL)
             return {fps: null, low: null, graph: []};
-        let first = times.length - 1;
-        while (first > 0 && times[first - 1] >= newest - 1000)
+        let first = last;
+        while (first > 0 && this._at(first - 1) >= newest - 1000)
             first--;
-        const span = newest - times[first];
-        const fps = span > 0 ? (times.length - 1 - first) * 1000 / span : null;
+        const span = newest - this._at(first);
+        const fps = span > 0 ? (last - first) * 1000 / span : null;
 
         const graph = new Array(SLICES).fill(null);
-        const lengths = new Float64Array(times.length - 1);
-        let count = 0;
-        for (let i = 1; i < times.length; i++) {
-            const length = times[i] - times[i - 1];
-            // Longer is a loading screen, not a frame.
-            if (length >= 1000)
-                continue;
-            lengths[count++] = length;
-            const slice = SLICES - 1 - Math.floor((newest - times[i]) / SLICE);
-            if (slice >= 0)
+        for (let i = last; i > 0; i--) {
+            const time = this._at(i);
+            const slice = SLICES - 1 - Math.floor((newest - time) / SLICE);
+            if (slice < 0)
+                break;
+            const length = time - this._at(i - 1);
+            if (length < LONGEST)
                 graph[slice] = Math.max(graph[slice] ?? 0, length);
         }
-        let low = null;
-        if (count >= LEAST_FOR_LOW) {
-            // Sorting numbers without a function of ours is fast.
-            const length = lengths.subarray(0, count).sort()[Math.floor(count * 99 / 100)];
-            low = length > 0 ? 1000 / length : null;
-        }
-        return {fps, low, graph};
+        const slow = this._lengths >= LEAST_FOR_LOW ? this._slow() : 0;
+        return {fps, low: slow > 0 ? 1000 / slow : null, graph};
     }
 }
 

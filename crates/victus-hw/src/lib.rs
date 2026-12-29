@@ -28,9 +28,11 @@ pub use rapl::RaplSampler;
 pub use sensors::{cpu_temp_c, dgpu_suspended, SensorSampler};
 pub use undervolt::apply_undervolt;
 pub use sysfs::{
-    detect_capabilities, display_lit, find_hwmon, keyboard_led_names, keyboard_lighting_supported, keyboard_white_only,
-    keyboard_zone_count, manual_fan_supported, read_gpu_mux, read_battery_inhibited, read_battery_percent, read_gpu_power, read_power_gain, write_battery_inhibited, write_gpu_power, write_power_gain, read_int, read_pwm_percent, read_text, write_gpu_mux, write_led_color,
-    has_separate_fans, write_pwm, write_pwms, write_pwm_enable, write_sysfs, GpuMuxState, HardwareCapabilities,
+    ac_online, detect_capabilities, display_lit, find_hwmon, has_separate_fans, keyboard_led_names,
+    keyboard_lighting_supported, keyboard_white_only, keyboard_zone_count, manual_fan_supported, read_battery_inhibited,
+    read_battery_percent, read_gpu_mux, read_gpu_power, read_int, read_power_gain, read_pwm_percent, read_text,
+    write_battery_inhibited, write_gpu_mux, write_gpu_power, write_led_color, write_power_gain, write_pwm,
+    write_pwm_enable, write_pwms, write_sysfs, GpuMuxState, HardwareCapabilities,
 };
 
 use std::path::Path;

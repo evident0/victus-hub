@@ -14,18 +14,19 @@ use gtk4::prelude::*;
 use gtk4::{Align, Button, Label, Orientation, ProgressBar};
 use serde_json::Value;
 use victus_core::{
-    config_from_value, config_to_value, fan_mode_steps, parse_sensors_response, parse_status_response, transact, FanConfig,
+    config_from_value, config_to_value, parse_sensors_response, parse_status_response, transact, FanConfig,
     FanMode, SensorSnapshot, DEFAULT_SOCKET, HOME_PAGE_KEYS, PROFILE_WARNING,
 };
 
 use super::frames::FrameCounter;
-use super::kwin::Script;
 use super::graphs::{picker, small_button, GraphSettings, Graphs};
+use super::kwin::Script;
+use super::labels::{accent_rgb, mode_name};
 use super::paint;
-use super::labels::{accent_rgb, fan_mode_from_key, mode_name};
 use super::readings::{temp_text, vital_detail};
 use super::readout::{settings_path, Settings, Spot};
 use super::readout_choices::Choices;
+use super::readout_place::{place, size_of, Area, Holder};
 use super::readout_view::Readout;
 use super::sampler::{Sampler, User};
 use super::shell::{configure_font_rendering, have_display, install_css, prepare_fonts};
@@ -38,17 +39,17 @@ const APP_ID: &str = "io.github.evident0.VictusHub.Overlay";
 pub enum Place {
     /// Over the whole monitor, with the keyboard and the mouse.
     Panel,
-    /// At an edge, without taking any input.
-    Readout(Spot),
+    /// At an edge of a monitor, without taking any input.
+    /// Across and down, -1 is left or top, 0 the middle, and 1 right or bottom.
+    Edge { across: i32, down: i32, monitor: Option<gtk4::gdk::Monitor> },
     /// At a place on a monitor, without taking any input.
-    Graphs { x: i32, y: i32, monitor: Option<gtk4::gdk::Monitor> },
+    At { x: i32, y: i32, monitor: Option<gtk4::gdk::Monitor> },
 }
 
 type Attach = dyn Fn(&gtk4::ApplicationWindow, &Place) -> Result<(), String>;
 
 /// What this process has on screen. The panel comes and goes with the key, and
-/// the readout and the graphs stay while they are
-/// pinned.
+/// the readout and the graphs stay while they are pinned.
 struct Overlay {
     app: libadwaita::Application,
     socket: PathBuf,
@@ -58,6 +59,10 @@ struct Overlay {
     readout: RefCell<Option<Rc<Readout>>>,
     sampler: Rc<Sampler>,
     graphs: Rc<Graphs>,
+    /// The readout in the panel, while that is open.
+    holder: RefCell<Option<Rc<Holder>>>,
+    /// Where the panel was last, and what is pinned with it.
+    monitor: RefCell<Option<gtk4::gdk::Monitor>>,
     /// The window of pinned graphs, while the panel is closed.
     above: RefCell<Option<gtk4::ApplicationWindow>>,
     frames: RefCell<Option<FrameCounter>>,
@@ -67,9 +72,9 @@ struct Overlay {
 }
 
 /// Open the panel, or close the one that is open. With `--readout`, show only
-/// what is pinned, which is what the tray runs at login. With
-/// `--quit`, close everything. `attach` puts a window above all others, and
-/// moves one that is already there.
+/// what is pinned, which is what the tray runs at login. With `--quit`, close
+/// everything. `attach` puts a window above all others, and moves one that is
+/// already there.
 pub fn run(attach: impl Fn(&gtk4::ApplicationWindow, &Place) -> Result<(), String> + 'static) -> Result<(), String> {
     match std::env::args().nth(1).as_deref() {
         Some("--readout") if !Settings::load(&settings_path()).pinned && !GraphSettings::load(&settings_path()).is_shown_at_login() => return Ok(()),
@@ -88,6 +93,7 @@ pub fn run(attach: impl Fn(&gtk4::ApplicationWindow, &Place) -> Result<(), Strin
         let sampler = Sampler::new(own_socket.clone());
         let _ = made.set(Rc::new(Overlay {
             app: app.clone(), socket: own_socket.clone(), attach, panel: glib::WeakRef::new(), readout: RefCell::default(),
+            holder: RefCell::default(), monitor: RefCell::default(),
             graphs: Graphs::new(Rc::clone(&sampler), settings_path()), sampler, above: RefCell::default(), frames: RefCell::default(),
             stacking: RefCell::new(app.dbus_connection().as_ref().map(Script::stacking)),
             failure: RefCell::default(), shown: Cell::new(false),
@@ -147,8 +153,6 @@ impl Overlay {
             return Ok(());
         }
         let settings = Settings::load(&settings_path());
-        // Under the panel, and there again if its process was stopped.
-        self.show_readout(settings)?;
         let window = self.window(&Place::Panel)?;
         let panel = fill(&window, self.socket.clone());
         let weak = Rc::downgrade(self);
@@ -161,8 +165,10 @@ impl Overlay {
         let above = self.above.take();
         if let Some(above) = &above { above.set_child(None::<&gtk4::Widget>); }
         panel.connect_graphs(&self.graphs);
+        *self.holder.borrow_mut() = Some(panel.holder());
         window.present();
         if let Some(above) = above { above.close(); }
+        if let Err(error) = self.show_readout(settings) { panel.show_status(&error); }
         let weak = Rc::downgrade(&panel);
         self.sampler.set(User::Panel, HOME_PAGE_KEYS, 1, move |sensors| {
             // A lost daemon is reported by `follow_state`.
@@ -173,20 +179,17 @@ impl Overlay {
         window.connect_close_request(move |window| {
             let Some(overlay) = weak.upgrade() else { return Propagation::Proceed };
             overlay.sampler.remove(User::Panel);
+            let monitor = monitor_of(window);
+            *overlay.monitor.borrow_mut() = monitor.clone();
+            let report = |result: Result<(), String>| if let Err(error) = result { eprintln!("victus-hub-overlay: {error}"); };
             // Before this window is gone, as the program ends with its last one.
-            if overlay.graphs.leave() {
-                let monitor = window.surface().and_then(|surface| RootExt::display(window).monitor_at_surface(&surface));
-                if let Err(error) = overlay.show_graphs(monitor) { eprintln!("victus-hub-overlay: {error}"); }
-            }
+            if let Some(holder) = overlay.holder.take() { holder.release(); }
+            report(overlay.place_readout());
+            if overlay.graphs.leave() { report(overlay.show_graphs(monitor)); }
             Propagation::Proceed
         });
-        let weak = Rc::downgrade(self);
         // The window owns the panel's widgets, and this keeps the rest.
-        window.connect_destroy(move |_| {
-            let _ = &panel;
-            let Some(overlay) = weak.upgrade() else { return };
-            if let Some(readout) = overlay.readout.borrow().as_ref() { readout.window.set_visible(true); }
-        });
+        window.connect_destroy(move |_| { let _ = &panel; });
         self.panel.set(Some(&window));
         Ok(())
     }
@@ -202,7 +205,7 @@ impl Overlay {
         let known = monitor.clone().or_else(|| RootExt::display(&window).monitors().item(0).and_downcast());
         let size = known.map(|monitor| (monitor.geometry().width(), monitor.geometry().height()));
         let (x, y) = self.graphs.show_above(&window, size);
-        (self.attach)(&window, &Place::Graphs { x, y, monitor })?;
+        (self.attach)(&window, &Place::At { x, y, monitor })?;
         self.shown.set(true);
         window.present();
         *self.above.borrow_mut() = Some(window);
@@ -214,21 +217,24 @@ impl Overlay {
             let open = self.readout.take();
             self.sampler.remove(User::Readout);
             self.frames.take();
+            if let Some(holder) = self.holder.borrow().as_ref() { holder.release(); }
             if let Some(readout) = open { readout.window.close(); }
             return Ok(());
         }
-        let place = Place::Readout(settings.spot);
-        // The newest window is on top, so it would cover the open panel there.
-        let visible = settings.spot != Spot::TopRight || self.panel.upgrade().is_none();
         let open = self.readout.borrow().clone();
         let readout = if let Some(readout) = open {
             readout.apply(settings);
-            (self.attach)(&readout.window, &place)?;
             readout
         } else {
-            Readout::new(self.window(&place)?, settings)
+            let (across, down) = settings.spot.sides();
+            let readout = Readout::new(self.window(&Place::Edge { across, down, monitor: None })?, settings);
+            let weak = Rc::downgrade(self);
+            // One that was moved is kept on the monitor.
+            readout.connect_resized(move || if let Some(overlay) = weak.upgrade() && let Err(error) = overlay.place_readout() {
+                eprintln!("victus-hub-overlay: {error}");
+            });
+            readout
         };
-        readout.window.set_visible(visible);
         let weak = Rc::downgrade(&readout);
         let keys = settings.show.sensor_keys();
         if keys.is_empty() { self.sampler.remove(User::Readout); } else {
@@ -246,8 +252,43 @@ impl Overlay {
             }
         }
         *self.readout.borrow_mut() = Some(readout);
+        self.place_readout()
+    }
+
+    /// Put the readout into the open panel, or into its own window.
+    fn place_readout(&self) -> Result<(), String> {
+        let Some(readout) = self.readout.borrow().clone() else { return Ok(()) };
+        let window = &readout.window;
+        if let Some(holder) = self.holder.borrow().as_ref() {
+            if window.child().is_some() {
+                window.set_visible(false);
+                window.set_child(None::<&gtk4::Widget>);
+            }
+            holder.hold(&readout.area, readout.spot());
+            return Ok(());
+        }
+        if window.child().is_none() { window.set_child(Some(&readout.area)); }
+        let monitor = self.monitor.borrow().clone().filter(gtk4::gdk::Monitor::is_valid);
+        let place = match readout.spot() {
+            spot @ Spot::At(..) => {
+                let known = monitor.clone().or_else(|| monitor_of(window)).or_else(|| RootExt::display(window).monitors().item(0).and_downcast());
+                let Some(size) = known.map(|monitor| (monitor.geometry().width(), monitor.geometry().height())) else { return Ok(()) };
+                let (x, y) = place(spot, size_of(&readout.area), size);
+                Place::At { x, y, monitor }
+            }
+            spot => {
+                let (across, down) = spot.sides();
+                Place::Edge { across, down, monitor }
+            }
+        };
+        (self.attach)(window, &place)?;
+        window.set_visible(true);
         Ok(())
     }
+}
+
+fn monitor_of(window: &gtk4::ApplicationWindow) -> Option<gtk4::gdk::Monitor> {
+    RootExt::display(window).monitor_at_surface(&window.surface()?)
 }
 
 /// Clicks and keys go to what is behind the window.
@@ -276,8 +317,9 @@ pub(super) struct Panel {
     pub(super) profiles: Vec<Button>,
     pub(super) fans: Vec<(FanMode, Button)>,
     pub(super) status: Label,
-    /// "Off", then the places.
-    pub(super) spots: Vec<Button>,
+    /// "Off" and "On".
+    pub(super) pins: Vec<Button>,
+    pub(super) readout_title: Label,
     /// Opens the choices for the readout.
     pub(super) customize: Button,
     readout: RefCell<Option<Rc<ReadoutControl>>>,
@@ -399,16 +441,12 @@ fn build(socket: PathBuf) -> Rc<Panel> {
 
     let head = gtk4::Box::new(Orientation::Horizontal, 0);
     head.set_margin_top(12);
-    head.append(&section("Pinned readout"));
+    let readout_title = section("Pinned readout");
+    head.append(&readout_title);
     let customize = small_button("Customize");
     head.append(&customize);
     root.append(&head);
-    let mut choices = vec!["Off"];
-    choices.extend(Spot::ALL.map(Spot::arrow));
-    let (row, spots) = widgets::segment(&choices);
-    for (spot, button) in Spot::ALL.into_iter().zip(&spots[1..]) {
-        button.update_property(&[gtk4::accessible::Property::Label(spot.name())]);
-    }
+    let (row, pins) = widgets::segment(&["Off", "On"]);
     row.set_margin_top(8);
     root.append(&row);
 
@@ -430,7 +468,7 @@ fn build(socket: PathBuf) -> Rc<Panel> {
     root.append(&actions);
 
     let panel = Rc::new(Panel {
-        root, cpu, gpu, ram, ram_bar, profiles, fans: modes.into_iter().zip(buttons).collect(), status, spots, customize, graph, actions, socket,
+        root, cpu, gpu, ram, ram_bar, profiles, readout_title, fans: modes.into_iter().zip(buttons).collect(), status, pins, customize, graph, actions, socket,
         layer: gtk4::Overlay::new(), side: RefCell::default(), readout: RefCell::default(), choices: RefCell::default(),
         profile: Cell::new(None), fan: RefCell::new(FanConfig::default()),
     });
@@ -518,7 +556,7 @@ impl Panel {
     pub(super) fn show_state(&self, state: &Value) {
         if let Some(modes) = state.pointer("/capabilities/fan_modes").and_then(Value::as_array).filter(|modes| !modes.is_empty()) {
             for (mode, button) in &self.fans {
-                button.set_visible(modes.iter().filter_map(Value::as_str).filter_map(fan_mode_from_key).any(|offered| offered == *mode));
+                button.set_visible(modes.iter().filter_map(Value::as_str).filter_map(FanMode::from_key).any(|offered| offered == *mode));
             }
         }
         *self.fan.borrow_mut() = config_from_value(state.get("fan").unwrap_or(&Value::Null));
@@ -542,19 +580,33 @@ impl Panel {
     pub(super) fn connect_readout(self: &Rc<Self>, settings: Settings, changed: impl Fn(Settings) -> Result<(), String> + 'static) {
         *self.readout.borrow_mut() = Some(Rc::new(ReadoutControl { settings: Cell::new(settings), changed: Box::new(changed) }));
         self.mark_readout(settings);
-        let connect = |button: &Button, spot: Option<Spot>| {
+        for (button, pinned) in self.pins.iter().zip([false, true]) {
             let weak = Rc::downgrade(self);
-            button.connect_clicked(move |_| if let Some(panel) = weak.upgrade() {
-                panel.change_readout(&|settings| {
-                    settings.pinned = spot.is_some();
-                    settings.spot = spot.unwrap_or(settings.spot);
-                });
-            });
-        };
-        connect(&self.spots[0], None);
-        for (spot, button) in Spot::ALL.into_iter().zip(&self.spots[1..]) { connect(button, Some(spot)); }
+            button.connect_clicked(move |_| if let Some(panel) = weak.upgrade() { panel.change_readout(&|settings| settings.pinned = pinned); });
+        }
         let weak = Rc::downgrade(self);
         self.customize.connect_clicked(move |_| if let Some(panel) = weak.upgrade() { panel.toggle_choices(); });
+    }
+
+    /// Takes the readout into the panel's window, where it can be moved.
+    pub(super) fn holder(self: &Rc<Self>) -> Rc<Holder> {
+        let (others, dropped) = (Rc::downgrade(self), Rc::downgrade(self));
+        Holder::new(&self.layer, move || others.upgrade().map_or_else(Vec::new, |panel| panel.boxes()), move |spot| {
+            if let Some(panel) = dropped.upgrade() { panel.change_readout(&|settings| settings.spot = spot); }
+        })
+    }
+
+    /// Where the panel and the box beside it are.
+    fn boxes(&self) -> Vec<Area> {
+        let Some(bounds) = self.root.compute_bounds(&self.layer) else { return Vec::new() };
+        let number = |value: f32| paint::round_i32(f64::from(value));
+        let panel = Area { x: number(bounds.x()), y: number(bounds.y()), width: number(bounds.width()), height: number(bounds.height()) };
+        let side = self.side.borrow().as_ref().map(|(_, root)| {
+            let (width, height) = size_of(root);
+            // Its margins put it there.
+            Area { x: self.layer.width() - width, y: 0, width: width - root.margin_end(), height }
+        });
+        std::iter::once(panel).chain(side).collect()
     }
 
     fn change_readout(&self, change: &dyn Fn(&mut Settings)) {
@@ -613,8 +665,8 @@ impl Panel {
     }
 
     fn mark_readout(&self, settings: Settings) {
-        let spot = Spot::ALL.iter().position(|spot| *spot == settings.spot).map(|index| index + 1);
-        widgets::mark(&self.spots, if settings.pinned { spot } else { Some(0) });
+        self.readout_title.set_text(if settings.pinned { "Pinned readout · drag to move" } else { "Pinned readout" });
+        widgets::mark(&self.pins, Some(usize::from(settings.pinned)));
         if let Some(choices) = self.choices.borrow().as_ref() { choices.mark(settings); }
         // Keeps its place, so that the panel does not move.
         self.customize.set_opacity(if settings.pinned { 1.0 } else { 0.0 });
@@ -633,7 +685,7 @@ impl Panel {
     }
 
     fn choose_fan(self: &Rc<Self>, mode: FanMode) {
-        let Some(config) = fan_mode_steps(&self.fan.borrow(), mode).pop() else { return };
+        let config = self.fan.borrow().with_mode(mode);
         let buttons = self.fans.iter().map(|(_, button)| button.clone()).collect();
         self.send(format!("fan-config\t{}", config_to_value(&config)), Duration::from_secs(10), buttons);
     }

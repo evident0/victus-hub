@@ -66,6 +66,27 @@ pub(crate) fn remember_overlay(offline: bool, conf: &Path, enabled: bool) -> Res
     remember_assignments(offline, conf, &[("overlay/enabled", bool_text(enabled))], "overlay setting")
 }
 
+/// Key 0 means that the user cleared the shortcut, which is not the same as
+/// never having chosen one.
+pub(crate) fn remember_shortcut(offline: bool, conf: &Path, mods: &[i32], key: i32) -> Result<(), String> {
+    let mods = mods.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
+    remember_assignments(
+        offline,
+        conf,
+        &[
+            ("programShortcut/enabled", bool_text(key != 0)),
+            ("programShortcut/key", &key.to_string()),
+            ("programShortcut/mods", &mods),
+        ],
+        "keyboard shortcut",
+    )
+}
+
+pub(crate) fn remember_undervolt(offline: bool, conf: &Path, core: i32, cache: i32) -> Result<(), String> {
+    let (core, cache) = (core.to_string(), cache.to_string());
+    remember_assignments(offline, conf, &[("intelUndervolt/core", &core), ("intelUndervolt/cache", &cache)], "undervolt")
+}
+
 /// Rewrite the local files from daemon state. Python does this on startup once
 /// the daemon has already been initialized, so a reopen cannot keep a stale copy.
 pub(crate) fn mirror_daemon(offline: bool, conf: &Path, intel: bool, state: &DaemonState) -> Result<(), String> {
@@ -94,7 +115,12 @@ fn remember_assignments(offline: bool, conf: &Path, updates: &[(&str, &str)], wh
     if offline || conf.as_os_str().is_empty() || updates.is_empty() {
         return Ok(());
     }
-    let existing = fs::read_to_string(conf).unwrap_or_default();
+    // Only a missing file is an empty one. Writing over a file that could not be
+    // read would lose every other setting in it.
+    let existing = match fs::read_to_string(conf) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        text => text.map_err(|error| format!("Could not save {what}: {error}"))?,
+    };
     write_new(conf, &upsert_ini(&existing, updates), what)
 }
 
@@ -155,7 +181,7 @@ fn assign(lines: &mut Vec<String>, section: &str, key: &str, value: &str) {
 
 fn section_range(lines: &[String], section: &str) -> Option<(usize, usize)> {
     let header = format!("[{section}]");
-    let start = lines.iter().position(|line| line.trim() == header)?;
+    let start = lines.iter().position(|line| line.trim().eq_ignore_ascii_case(&header))?;
     let end = lines
         .iter()
         .skip(start + 1)

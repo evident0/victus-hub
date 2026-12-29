@@ -19,6 +19,7 @@ struct MemIo {
     temp_reads: usize,
     manual: usize,
     auto: usize,
+    suspended: bool,
 }
 
 impl FanIo for MemIo {
@@ -48,7 +49,7 @@ impl FanIo for MemIo {
         Some(20.0)
     }
     fn is_suspended(&self) -> bool {
-        false
+        self.suspended
     }
 }
 
@@ -105,7 +106,7 @@ fn controller_writes_pwm_and_skips_presets() {
         fail_pwm: false,
         temp_reads: 0,
         manual: 0,
-        auto: 0,
+        auto: 0, suspended: false,
     };
     let mut controller = FanController::default();
     controller.state.on_enter_custom(Some(20.0));
@@ -136,15 +137,18 @@ fn controller_writes_pwm_and_skips_presets() {
 }
 
 #[test]
-fn mode_steps_keep_the_ui_write_order() {
-    let start = FanConfig { custom_enabled: true, smart_enabled: true, ..FanConfig::default() };
-    let steps = fan_mode_steps(&start, FanMode::Auto);
-    assert_eq!(steps.len(), 3);
-    assert!(!steps[0].smart_enabled && steps[0].custom_enabled);
-    assert_eq!(steps[1].manual_preset.as_deref(), Some("auto"));
-    assert!(!steps[2].custom_enabled && steps[2].manual_preset.as_deref() == Some("auto"));
-    let smart = fan_mode_steps(&FanConfig::default(), FanMode::Smart);
-    assert!(smart.last().unwrap().smart_enabled && smart.last().unwrap().manual_preset.is_none());
+fn changing_the_mode_keeps_every_other_setting() {
+    let start = FanConfig { min_fan_change_pct: 7.0, separate_fans: true, ..FanConfig::default() };
+    for from in FanMode::ALL.map(|mode| start.with_mode(mode)) {
+        for mode in FanMode::ALL {
+            let config = from.with_mode(mode);
+            assert_eq!(FanMode::from_config(&config), mode);
+            assert_eq!(FanMode::from_key(mode.key()), Some(mode));
+            // Smart is a kind of curve, so it needs both.
+            assert_eq!((config.smart_enabled, config.custom_enabled), (mode == FanMode::Smart, matches!(mode, FanMode::Smart | FanMode::Custom)));
+            assert_eq!(FanConfig { manual_preset: None, smart_enabled: false, custom_enabled: false, ..config }, start);
+        }
+    }
     let (min_change, up, down) = curve_response_params(&FanConfig {
         smart_enabled: true,
         custom_enabled: true,
@@ -212,7 +216,7 @@ fn small_changes_presets_and_helpers_match_python() {
         fail_pwm: false,
         temp_reads: 0,
         manual: 0,
-        auto: 0,
+        auto: 0, suspended: false,
     };
     let mut held = FanController::default();
     held.state.last_written_pct = Some(40.0);
@@ -237,7 +241,7 @@ fn small_changes_presets_and_helpers_match_python() {
             fail_pwm: false,
             temp_reads: 0,
             manual: 0,
-            auto: 0,
+            auto: 0, suspended: false,
         };
         FanController::default().poll_once(&mut io, 0.0);
         assert_eq!(io.temp_reads, 0, "{preset}");
@@ -256,21 +260,20 @@ fn small_changes_presets_and_helpers_match_python() {
     let smooth = FanConfig { custom_enabled: true, min_fan_change_pct: 4.5, ..FanConfig::default() };
     assert_eq!(curve_response_params(&smooth), (4.5, EWMA_LAMBDA_INCREASE, EWMA_LAMBDA_DECREASE));
 
-    let mut suspended = LoopState {
+    let mut controller = FanController::default();
+    controller.state = LoopState {
         last_written_pct: Some(40.0),
         was_custom: true,
-        force_write: true,
         ema_cpu: Some(70.0),
         cpu_demand: Some(50.0),
-        cpu_overheating: true,
         overheat_active: true,
         ..LoopState::default()
     };
-    suspended.on_suspend();
-    assert!(suspended.last_written_pct.is_none());
-    assert!(!suspended.was_custom && !suspended.force_write);
-    assert!(suspended.ema_cpu.is_none() && suspended.cpu_demand.is_none());
-    assert!(!suspended.overheat_active);
+    let config = FanConfig { custom_enabled: true, ..FanConfig::default() };
+    let mut io = MemIo { temps: Ok((Some(70.0), None)), config, pwm: Vec::new(), fail_pwm: false, temp_reads: 0, manual: 0, auto: 0, suspended: true };
+    controller.poll_once(&mut io, 0.0);
+    assert_eq!(controller.state, LoopState::default());
+    assert_eq!((io.temp_reads, io.manual, io.auto, io.pwm.len()), (0, 0, 0, 0));
 
     let mut hysteresis = LoopState {
         ema_cpu: Some(70.0),

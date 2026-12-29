@@ -2,7 +2,7 @@
 //! used. Clicks go through it. GNOME's is in `data/gnome-extension/readout.js`,
 //! and has the same measures.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use gtk4::cairo::Context;
@@ -13,7 +13,7 @@ use victus_core::SensorSnapshot;
 use super::frames::{FrameTimes, Rates, Report, SLICES};
 use super::overlay::click_through;
 use super::paint::rounded;
-use super::readout::{rows, Item, Layout, Level, Row, Settings};
+use super::readout::{rows, Item, Layout, Level, Row, Settings, Spot};
 
 type Color = (u8, u8, u8);
 
@@ -268,16 +268,20 @@ fn source(cr: &Context, (red, green, blue): Color, alpha: f64) {
 
 pub(super) struct Readout {
     pub(super) window: gtk4::ApplicationWindow,
-    area: DrawingArea,
+    /// In the window, or in the open panel.
+    pub(super) area: DrawingArea,
     settings: Cell<Settings>,
     sensors: RefCell<Option<SensorSnapshot>>,
     frames: RefCell<FrameTimes>,
     /// The window whose frames these are, and the script's clock.
     source: Cell<(u32, f64)>,
     counted: Cell<bool>,
+    /// Whether a report was drawn since the last tick.
+    reported: Cell<bool>,
     content: RefCell<Option<Content>>,
     /// The content's size before it is scaled.
     size: Cell<(f64, f64)>,
+    resized: OnceCell<Box<dyn Fn()>>,
 }
 
 impl Readout {
@@ -290,7 +294,8 @@ impl Readout {
         window.set_child(Some(&area));
         let readout = Rc::new(Self {
             window, area, settings: Cell::new(settings), sensors: RefCell::default(), frames: RefCell::default(),
-            source: Cell::default(), counted: Cell::new(false), content: RefCell::default(), size: Cell::default(),
+            source: Cell::default(), counted: Cell::new(false), reported: Cell::new(false), content: RefCell::default(), size: Cell::default(),
+            resized: OnceCell::new(),
         });
         let weak = Rc::downgrade(&readout);
         readout.area.set_draw_func(move |area, cr, _, _| if let Some(readout) = weak.upgrade() { readout.draw(area, cr); });
@@ -298,12 +303,17 @@ impl Readout {
         let weak = Rc::downgrade(&readout);
         glib::timeout_add_seconds_local(1, move || {
             let Some(readout) = weak.upgrade() else { return glib::ControlFlow::Break };
-            readout.refresh();
+            // The frames come once a second too, unless KWin dropped the script.
+            if !readout.reported.take() { readout.refresh(); }
             glib::ControlFlow::Continue
         });
         readout.refresh();
         readout
     }
+
+    pub(super) fn spot(&self) -> Spot { self.settings.get().spot }
+
+    pub(super) fn connect_resized(&self, resized: impl Fn() + 'static) { let _ = self.resized.set(Box::new(resized)); }
 
     pub(super) fn apply(&self, settings: Settings) {
         self.settings.set(settings);
@@ -311,8 +321,9 @@ impl Readout {
     }
 
     pub(super) fn show(&self, sensors: Option<&SensorSnapshot>) {
-        *self.sensors.borrow_mut() = sensors.cloned();
-        self.refresh();
+        // Later ones are drawn with the frames or the clock, all in one picture.
+        // The compositor and the game have work with each one.
+        if self.sensors.replace(sensors.cloned()).is_none() { self.refresh(); }
     }
 
     pub(super) fn count_frames(&self, counted: bool) {
@@ -329,6 +340,7 @@ impl Readout {
             for time in &report.times { frames.add(*time); }
         }
         self.source.set((report.window, report.now));
+        self.reported.set(true);
         self.refresh();
     }
 
@@ -346,7 +358,8 @@ impl Readout {
         self.size.set(size);
         let scale = settings.size.scale();
         let (width, height) = ((size.0 * scale).ceil() as i32, (size.1 * scale).ceil() as i32);
-        if (self.area.content_width(), self.area.content_height()) != (width, height) {
+        let resized = (self.area.content_width(), self.area.content_height()) != (width, height);
+        if resized {
             self.area.set_content_width(width);
             self.area.set_content_height(height);
             // Without this a window only grows.
@@ -354,6 +367,7 @@ impl Readout {
         }
         *self.content.borrow_mut() = Some(content);
         self.area.queue_draw();
+        if let Some(moved) = self.resized.get().filter(|_| resized) { moved(); }
     }
 
     fn draw(&self, area: &DrawingArea, cr: &Context) {

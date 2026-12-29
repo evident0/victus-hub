@@ -3,13 +3,30 @@ use std::time::Duration;
 
 use victus_core::CpuPowerSample;
 
+/// The app and the overlay share these samplers without knowing it. A rate over
+/// the moment between their requests would be noise: the later one gets the
+/// same answer.
+pub(crate) const SHORTEST: Duration = Duration::from_millis(400);
+/// Over a longer time it says nothing about now.
+pub(crate) const LONGEST: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Default)]
 pub struct RaplSampler {
+    answer: Option<CpuPowerSample>,
     previous: Option<(PathBuf, i64, Option<i64>, Duration)>,
 }
 
 impl RaplSampler {
     pub fn read(&mut self, powercap: &Path, now: Duration) -> CpuPowerSample {
+        let age = self.previous.as_ref().map(|previous| now.saturating_sub(previous.3));
+        if age.is_some_and(|age| age > LONGEST) { self.previous = None; }
+        if let Some(answer) = self.answer.as_ref().filter(|_| age.is_some_and(|age| age < SHORTEST)) { return answer.clone(); }
+        let answer = self.measure(powercap, now);
+        self.answer = Some(answer.clone());
+        answer
+    }
+
+    fn measure(&mut self, powercap: &Path, now: Duration) -> CpuPowerSample {
         let Some(package) = rapl_package(powercap) else {
             return CpuPowerSample::Unavailable { message: "no RAPL package".into() };
         };

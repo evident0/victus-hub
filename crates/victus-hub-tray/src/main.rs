@@ -38,6 +38,21 @@ fn own_session_name(bus: &Connection) -> Result<bool, String> {
     }
 }
 
+/// Quit with the login session. GNOME starts a new bus at logout without
+/// ending what runs, and a tray on the old one has no icon and no key left.
+fn quit_with_session(bus: &Connection, events: EventSender) -> Result<(), String> {
+    let messages = overlay::signals(bus, "org.freedesktop.DBus", "NameOwnerChanged", TRAY_APP_ID)?;
+    std::thread::Builder::new()
+        .name("victus-tray-session".into())
+        .spawn(move || {
+            // Ends when the connection does.
+            messages.for_each(drop);
+            events.send(Event::Quit);
+        })
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
 fn start_workers(
     socket: PathBuf,
     bus: &Connection,
@@ -94,9 +109,10 @@ fn run(socket: PathBuf) -> Result<(), String> {
     if let Err(error) = overlay::start(&bus) {
         eprintln!("victus-hub-tray: overlay: {error}");
     }
+    let events = EventSender::new(event_tx);
+    quit_with_session(&bus, events.clone())?;
     let stop = Arc::new(AtomicBool::new(false));
-    let (ui_tx, hardware_tx) =
-        start_workers(socket, &bus, Arc::clone(&stop), EventSender::new(event_tx));
+    let (ui_tx, hardware_tx) = start_workers(socket, &bus, Arc::clone(&stop), events);
     while let Ok(event) = event_rx.recv() {
         match event {
             Event::Action(action) => dispatch(action, &ui_tx, &hardware_tx)?,
@@ -109,3 +125,7 @@ fn run(socket: PathBuf) -> Result<(), String> {
     let _ = hardware_tx.send(HardwareCommand::Shutdown);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/rust/victus-hub-tray/main.rs"]
+mod tests;

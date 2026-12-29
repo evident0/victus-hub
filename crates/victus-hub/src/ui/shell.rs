@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use gtk4::gio::ApplicationFlags;
 use gtk4::glib::{self, ControlFlow, Propagation};
 use gtk4::prelude::*;
-use victus_core::{effect_is_animated, parse_status_response, transact};
+use victus_core::{effect_is_animated, fetch_state, parse_status_response, transact};
 
 use super::actions::{show_page, sync_controls};
 use super::controls;
@@ -109,7 +109,7 @@ pub fn start(model: Model, own_bus: bool) -> Result<(), String> {
 
 pub fn hydrate_live(model: &mut Model) {
     let Some(socket) = connects_to_socket(model).map(Path::to_path_buf) else { return };
-    match fetched_state(&socket) {
+    match fetch_state(&socket) {
         Ok(value) => {
             model.hydrate(&value);
             model.adopt_keys(&value);
@@ -120,19 +120,12 @@ pub fn hydrate_live(model: &mut Model) {
                 model.status = error;
             }
         }
-        Err(error) => { model.status = error; return; }
+        Err(error) => { model.status = error.to_string(); return; }
     }
     if !model.state.initialized {
         migrate_legacy(model, &socket);
     }
     sync_saved_shortcut(model, &socket);
-}
-
-fn fetched_state(socket: &Path) -> Result<serde_json::Value, String> {
-    let body = transact(socket, "get-state", Duration::from_secs(2))
-        .and_then(|line| parse_status_response(&line))
-        .map_err(|error| error.to_string())?;
-    serde_json::from_str(&body).map_err(|_| "Daemon state was not valid".to_owned())
 }
 
 fn migrate_legacy(model: &mut Model, socket: &Path) {
@@ -146,7 +139,7 @@ fn migrate_legacy(model: &mut Model, socket: &Path) {
     match transact(socket, &request, Duration::from_secs(10)).and_then(|line| parse_status_response(&line)) {
         Ok(_) => {
             // Another client may have initialized it first.
-            if let Ok(value) = fetched_state(socket) { model.hydrate(&value); }
+            if let Ok(value) = fetch_state(socket) { model.hydrate(&value); }
         }
         Err(error) => model.status = format!("Legacy settings migration failed: {error}"),
     }

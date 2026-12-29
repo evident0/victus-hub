@@ -115,7 +115,7 @@ pub fn parse_descriptor(data: &[u8]) -> (Vec<Collection>, bool) {
             _ => {}
         }
     }
-    let bytes = |bits: usize| (bits / 8).saturating_add(usize::from(bits % 8 != 0)).saturating_add(1);
+    let bytes = |bits: usize| (bits / 8).saturating_add(usize::from(!bits.is_multiple_of(8))).saturating_add(1);
     let collections = found.into_iter().map(|(mut collection, [input, output, feature])| {
         collection.input_len = input.values().copied().map(bytes).max().unwrap_or(0);
         collection.output_len = output.values().copied().map(bytes).max().unwrap_or(0);

@@ -78,6 +78,22 @@ impl Default for FanConfig {
     }
 }
 
+impl FanConfig {
+    /// These settings with another fan mode.
+    #[must_use]
+    pub fn with_mode(&self, mode: FanMode) -> Self {
+        Self {
+            manual_preset: match mode {
+                FanMode::Auto | FanMode::Max => Some(mode.key().to_owned()),
+                FanMode::Smart | FanMode::Custom => None,
+            },
+            smart_enabled: mode == FanMode::Smart,
+            custom_enabled: matches!(mode, FanMode::Smart | FanMode::Custom),
+            ..self.clone()
+        }
+    }
+}
+
 pub fn default_cpu_points() -> Vec<FanPoint> {
     vec![
         FanPoint { temp: TEMP_MIN_C, speed: 0 },
@@ -241,10 +257,6 @@ pub fn load_config(text: &str) -> FanConfig {
     }
 }
 
-pub fn save_config_text(config: &FanConfig) -> String {
-    serde_json::to_string_pretty(&config_to_value(config)).unwrap_or_else(|_| "{}".to_owned())
-}
-
 pub fn interpolate_fan(points: &[FanPoint], temp: i32) -> i32 {
     let Some(first) = points.first() else {
         return 0;
@@ -276,6 +288,9 @@ pub enum FanMode {
 }
 
 impl FanMode {
+    /// In the order in which they are offered.
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Smart, Self::Max, Self::Custom];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
@@ -285,8 +300,22 @@ impl FanMode {
         }
     }
 
+    /// The name used in the capabilities and between the programs.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Max => "max",
+            Self::Smart => "smart",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+
     fn from_label(label: &str) -> Option<Self> {
-        [Self::Auto, Self::Max, Self::Smart, Self::Custom].into_iter().find(|mode| mode.label() == label)
+        Self::ALL.into_iter().find(|mode| mode.label() == label)
     }
 
     pub fn from_config(config: &FanConfig) -> Self {
@@ -300,40 +329,6 @@ impl FanMode {
             Self::Custom
         }
     }
-}
-
-/// The three policy writes the UI sends, in order, for one mode button.
-pub fn fan_mode_steps(start: &FanConfig, mode: FanMode) -> Vec<FanConfig> {
-    let mut config = start.clone();
-    let mut steps = Vec::new();
-    match mode {
-        FanMode::Auto | FanMode::Max => {
-            config.smart_enabled = false;
-            steps.push(config.clone());
-            config.manual_preset = Some(if mode == FanMode::Max { "max" } else { "auto" }.to_owned());
-            steps.push(config.clone());
-            config.custom_enabled = false;
-            config.smart_enabled = false;
-            steps.push(config);
-        }
-        FanMode::Smart => {
-            config.smart_enabled = true;
-            config.custom_enabled = true;
-            config.manual_preset = None;
-            steps.push(config.clone());
-            config.custom_enabled = true;
-            steps.push(config);
-        }
-        FanMode::Custom => {
-            config.smart_enabled = false;
-            steps.push(config.clone());
-            config.manual_preset = None;
-            steps.push(config.clone());
-            config.custom_enabled = true;
-            steps.push(config);
-        }
-    }
-    steps
 }
 
 pub fn compute_ewma(previous: Option<f64>, sample: f64, lambda_increase: f64, lambda_decrease: f64) -> f64 {
@@ -386,7 +381,7 @@ fn sensor_overheat(previous: bool, temp: Option<f64>) -> bool {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LoopState {
     pub last_written_pct: Option<f64>,
     /// The GPU fan's, which differs from the CPU fan's with separate fans.
@@ -402,26 +397,6 @@ pub struct LoopState {
     pub gpu_overheating: bool,
     pub overheat_active: bool,
     pub overheat_clear_at: Option<f64>,
-}
-
-impl Default for LoopState {
-    fn default() -> Self {
-        Self {
-            last_written_pct: None,
-            last_written_gpu_pct: None,
-            was_custom: false,
-            force_write: false,
-            ema_cpu: None,
-            ema_gpu: None,
-            cpu_demand: None,
-            gpu_demand: None,
-            curve_signature: None,
-            cpu_overheating: false,
-            gpu_overheating: false,
-            overheat_active: false,
-            overheat_clear_at: None,
-        }
-    }
 }
 
 impl LoopState {
@@ -449,22 +424,6 @@ impl LoopState {
         self.ema_gpu = None;
         self.gpu_demand = None;
         self.gpu_overheating = false;
-    }
-
-    pub fn on_suspend(&mut self) {
-        self.last_written_pct = None;
-        self.last_written_gpu_pct = None;
-        self.was_custom = false;
-        self.force_write = false;
-        self.reset_algorithm();
-    }
-
-    pub fn on_manual_preset(&mut self) {
-        self.on_suspend();
-    }
-
-    pub fn on_leave_custom(&mut self) {
-        self.on_suspend();
     }
 
     pub fn on_enter_custom(&mut self, seeded_pct: Option<f64>) {
@@ -621,18 +580,18 @@ pub struct FanController {
 impl FanController {
     pub fn poll_once(&mut self, io: &mut dyn FanIo, now: f64) {
         if io.is_suspended() {
-            self.state.on_suspend();
+            self.state = LoopState::default();
             return;
         }
         let config = io.load_config();
         if config.manual_preset.is_some() {
-            self.state.on_manual_preset();
+            self.state = LoopState::default();
             return;
         }
         if !config.custom_enabled {
             if self.state.was_custom {
                 let _ = io.request_auto();
-                self.state.on_leave_custom();
+                self.state = LoopState::default();
             }
             return;
         }
@@ -645,7 +604,7 @@ impl FanController {
         if gpu_asleep {
             self.state.forget_gpu();
         }
-        let raw_profile = io.profile().or(None);
+        let raw_profile = io.profile();
         let profile_idx = profile_index(raw_profile);
         if !self.logged_init {
             log::info!("fan-control init: profile={raw_profile:?}, idx={profile_idx}");

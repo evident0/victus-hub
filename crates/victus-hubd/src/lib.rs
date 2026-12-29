@@ -22,6 +22,6 @@ pub use dispatch::dispatch;
 pub use keys::discover_keyboards;
 pub use platform::{FakePlatform, Platform};
 pub use runtime::{ProfileRequest, Runtime};
-pub use server::{serve, serve_with_workers};
+pub use server::serve;
 pub use dispatch::apply_power_policy;
-pub use system::{ac_online, cpu_is_intel, find_nvidia_runtime, profile_command, profile_from_active_file, SysPlatform};
+pub use system::{cpu_is_intel, find_nvidia_runtime, profile_command, profile_from_active_file, SysPlatform};

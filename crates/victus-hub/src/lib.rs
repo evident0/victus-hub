@@ -6,17 +6,18 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc, clippy::must_use_candidate)]
 #![allow(clippy::module_name_repetitions, clippy::doc_markdown, clippy::too_many_lines)]
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use victus_core::{
+    config_to_value, keys_from_value, lighting_to_value, release_is_newer, state_from_value, DaemonState,
+    FanConfig, KeySpot, LightingSettings, SensorSnapshot,
+};
+
 mod gnome;
 pub mod legacy;
 mod persist;
-use victus_core::{
-    config_to_value, fan_mode_steps, keys_for_page, keys_from_value, lighting_to_value, power_to_value, release_is_newer, render_markdown,
-    state_from_value, zone_for_key, DaemonState, FanConfig, FanMode, KeySpot, LightingSettings, SensorSnapshot, PROGRAM_VERSION,
-};
+pub mod ui;
 
 pub const PAGES: [&str; 6] = ["Home", "Power", "Fans", "Keyboard", "Sensors", "Settings"];
 pub const GITHUB_INSTALL_COMMAND: &str =
@@ -44,21 +45,8 @@ pub fn parse_release_tag(body: &str) -> Option<String> {
     matches!(update_choice(&tag, "0.0.0"), UpdateChoice::Available).then_some(tag)
 }
 
-pub fn fan_requests(start: &FanConfig, mode: FanMode) -> Vec<String> {
-    fan_mode_steps(start, mode).into_iter().map(|config| format!("fan-config\t{}", config_to_value(&config))).collect()
-}
-
-pub fn sensor_request(page: usize) -> Option<String> {
-    let keys = keys_for_page(page);
-    if keys.is_empty() {
-        None
-    } else {
-        Some(format!("sensors\t{}", keys.join(",")))
-    }
-}
-
-pub fn power_request(state: &DaemonState) -> String {
-    format!("power-config\t{}", power_to_value(&state.power))
+pub fn fan_request(config: &FanConfig) -> String {
+    format!("fan-config\t{}", config_to_value(config))
 }
 
 pub fn lighting_request(settings: &LightingSettings) -> String {
@@ -157,9 +145,6 @@ pub struct Model {
     pub zones: i32,
     pub status: String,
     pub snapshot: SensorSnapshot,
-    pub history: VecDeque<f64>,
-    pub visible: bool,
-    pub quit: bool,
     pub host: HostView,
 }
 
@@ -174,9 +159,6 @@ impl Model {
             zones: zones.max(1),
             status: "Offline preview".into(),
             snapshot: SensorSnapshot::default(),
-            history: VecDeque::new(),
-            visible: true,
-            quit: false,
             host: HostView::default(),
         }
     }
@@ -210,74 +192,16 @@ impl Model {
         self.host.keyboard_white = false;
         self.host.keys = keys;
     }
-
-    pub fn select_fan_mode(&mut self, mode: FanMode) -> Vec<String> {
-        let requests = fan_requests(&self.state.fan, mode);
-        if let Some(last) = fan_mode_steps(&self.state.fan, mode).last() {
-            self.state.fan = last.clone();
-        }
-        requests
-    }
-
-    pub fn note_sample(&mut self, value: Option<f64>) {
-        if let Some(value) = value {
-            self.history.push_back(value);
-            while self.history.len() > 120 {
-                self.history.pop_front();
-            }
-        }
-    }
-
-    pub fn keyboard_zone(&self, label: &str, x: f64, width: f64) -> usize {
-        zone_for_key(label, x, width)
-    }
 }
 
-/// Footer text from an explicit power-supply directory. An empty or missing
-/// directory returns an em dash and does not look at the host `/sys`.
+/// Footer text from the power supplies in `root`, or a dash if they say nothing.
 pub fn power_status_line(root: &Path) -> String {
-    if root.as_os_str().is_empty() || !root.is_dir() {
-        return "—".into();
-    }
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return "—".into();
-    };
-    let mut supplies = entries.flatten().map(|entry| entry.path()).collect::<Vec<_>>();
-    supplies.sort();
-    let mut saw_mains = false;
-    let mut mains_online = false;
-    let mut battery = None;
-    for supply in supplies {
-        let kind = read_trimmed(&supply.join("type"));
-        if matches!(kind.as_deref(), Some("Mains" | "ADP" | "USB")) {
-            saw_mains = true;
-            mains_online |= read_trimmed(&supply.join("online")).as_deref() == Some("1");
-        } else if kind.as_deref() == Some("Battery") && battery.is_none() {
-            battery = Some(supply);
-        }
-    }
-    let source = if saw_mains {
-        if mains_online { "AC" } else { "Battery" }
-    } else if let Some(supply) = &battery {
-        match read_trimmed(&supply.join("status")).unwrap_or_default().to_ascii_lowercase().as_str() {
-            "charging" | "full" | "not charging" => "AC",
-            "discharging" => "Battery",
-            _ => return "—".into(),
-        }
-    } else {
-        return "—".into();
-    };
-    let Some(supply) = battery else {
-        return source.into();
-    };
-    match read_trimmed(&supply.join("capacity")).and_then(|text| text.parse::<i32>().ok()) {
-        Some(capacity) if (0..=100).contains(&capacity) => format!("{source} · {capacity}%"),
+    let Some(plugged_in) = victus_hw::ac_online(root) else { return "—".into() };
+    let source = if plugged_in { "AC" } else { "Battery" };
+    match victus_hw::read_battery_percent(root) {
+        Some(percent @ 0..=100) => format!("{source} · {percent}%"),
         _ => source.into(),
     }
-}
-
-fn read_trimmed(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path).ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty())
 }
 
 /// Read a legacy Qt QVariant shortcut or the `[programShortcut]` section. With
@@ -323,42 +247,6 @@ pub fn program_shortcut_from_conf(text: &str) -> (Vec<i32>, i32) {
     if enabled { victus_core::validate_shortcut(&mods, key).unwrap_or_default() } else { (Vec::new(), 0) }
 }
 
-/// Replace or append `[programShortcut]` without touching other sections.
-pub fn upsert_program_shortcut(text: &str, mods: &[i32], key: i32) -> String {
-    let enabled = if key == 0 { "false" } else { "true" };
-    let mods_line = mods.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
-    let block = format!("[programShortcut]\nenabled={enabled}\nkey={key}\nmods={mods_line}\n");
-    let lines: Vec<&str> = text.lines().collect();
-    let Some(start) = lines.iter().position(|line| line.trim().eq_ignore_ascii_case("[programShortcut]")) else {
-        let mut out = text.to_owned();
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        if !out.is_empty() && !out.ends_with("\n\n") {
-            out.push('\n');
-        }
-        out.push_str(&block);
-        return out;
-    };
-    let end = lines
-        .iter()
-        .skip(start + 1)
-        .position(|line| line.trim().starts_with('['))
-        .map_or(lines.len(), |offset| start + 1 + offset);
-    let mut out = String::new();
-    for (index, line) in lines.iter().enumerate() {
-        if index == start {
-            out.push_str(&block);
-        }
-        if (start..end).contains(&index) {
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-
 pub fn undervolt_from_conf(text: &str) -> (i32, i32) {
     let mut section = false;
     let mut offsets = (0, 0);
@@ -371,26 +259,6 @@ pub fn undervolt_from_conf(text: &str) -> (i32, i32) {
     }
     offsets
 }
-
-pub fn upsert_undervolt(text: &str, core: i32, cache: i32) -> String {
-    let mut output = String::new();
-    let mut replacing = false;
-    for line in text.lines() {
-        if line.trim().starts_with('[') { replacing = line.trim().eq_ignore_ascii_case("[intelUndervolt]"); }
-        if !replacing { output.push_str(line); output.push('\n'); }
-    }
-    output.push_str(&format!("\n[intelUndervolt]\ncore={core}\ncache={cache}\n"));
-    output
-}
-
-pub fn diagnostics_from_logs(module_errors: Option<&str>, acpi: Option<&str>, daemon: Option<&str>) -> String {
-    let capabilities: &[victus_core::Capability] = &[];
-    let modules: &[(&str, bool)] = &[];
-    let session: &[String] = &[];
-    render_markdown("local", &[("version", PROGRAM_VERSION)], capabilities, modules, session, daemon, module_errors, acpi)
-}
-
-pub mod ui;
 
 pub fn connects_to_socket(model: &Model) -> Option<&Path> {
     if model.offline || model.socket.as_os_str().is_empty() {

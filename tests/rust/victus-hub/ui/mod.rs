@@ -281,7 +281,7 @@ fn verify_page_parity(session: &Session) {
     session.built.power.stapm.value.update();
     assert_eq!(paint::round_i32(session.built.power.stapm.scale.value()), 42, "numeric suffix prevents editing");
     snapshot_ui(session, "power-enabled");
-    session.model.borrow_mut().select_fan_mode(FanMode::Custom);
+    { let mut model = session.model.borrow_mut(); model.state.fan = model.state.fan.with_mode(FanMode::Custom); }
     refresh_view(session);
     show_page(session, 2);
     snapshot_ui(session, "fans-custom");
@@ -439,13 +439,13 @@ fn fan_mode_explanation_uses_one_line() {
     );
     show_page(&session, 2);
     for mode in [FanMode::Auto, FanMode::Smart, FanMode::Max] {
-        session.model.borrow_mut().select_fan_mode(mode);
+        { let mut model = session.model.borrow_mut(); model.state.fan = model.state.fan.with_mode(mode); }
         refresh_view(&session);
         settle_ui();
         let layout = session.built.fans.info.layout();
         let lines = layout.line_count();
         assert_eq!(lines, 1, "{mode:?} explanation is {}px wide", session.built.fans.info.width());
-        snapshot_ui(&session, &format!("fans-{}", super::labels::fan_mode_key(mode)));
+        snapshot_ui(&session, &format!("fans-{}", mode.key()));
     }
     quit(&session);
 }
@@ -721,8 +721,8 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     let chosen = std::rc::Rc::new(std::cell::Cell::new(start));
     let seen = std::rc::Rc::clone(&chosen);
     panel.connect_readout(start, move |settings| { seen.set(settings); Ok(()) });
-    assert!(on(&panel.spots[0]) && !panel.customize.is_sensitive());
-    panel.spots[6].emit_clicked();
+    assert!(on(&panel.pins[0]) && !panel.customize.is_sensitive());
+    panel.pins[1].emit_clicked();
     panel.customize.emit_clicked();
     {
         let choices = panel.choices.borrow();
@@ -734,11 +734,11 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
         assert!(on(&choices.layouts[1]) && on(&choices.sizes[2]) && on(&choices.backgrounds[1]) && !on(&choices.backgrounds[3]));
     }
     let wanted = readout::Settings {
-        pinned: true, spot: readout::Spot::BottomRight, background: 25, layout: readout::Layout::Line, size: readout::TextSize::Large, ..start
+        pinned: true, background: 25, layout: readout::Layout::Line, size: readout::TextSize::Large, ..start
     };
     assert_eq!(chosen.get(), wanted);
-    assert!(on(&panel.spots[6]) && !on(&panel.spots[0]));
-    panel.spots[0].emit_clicked();
+    assert!(on(&panel.pins[1]) && !on(&panel.pins[0]));
+    panel.pins[0].emit_clicked();
     assert_eq!(chosen.get(), readout::Settings { pinned: false, ..wanted });
     assert!(panel.choices.borrow().is_none() && panel.side.borrow().is_none(), "choices for no readout");
     let seen = std::rc::Rc::clone(&chosen);
@@ -762,6 +762,8 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     assert!(strip.content_size().1 > strip.content_size().0 / 2, "a card is not a strip");
     strip.apply(readout::Settings { show: readout::Items::of(&[]), ..start });
     assert_eq!(strip.content_size(), (0, 0));
+    strip.apply(start);
+    verify_moving_the_readout(&panel, &strip, &chosen, &wait);
     strip.window.destroy();
 
     let conf = scratch.join("overlay.conf");
@@ -793,6 +795,33 @@ fn the_overlay_shows_the_laptop_and_sends_choices() {
     assert!(graphs::GraphSettings::load(&conf).shown, "closing the panel closed the graphs for good");
     window.destroy();
     let _ = std::fs::remove_dir_all(scratch);
+}
+
+fn verify_moving_the_readout(
+    panel: &std::rc::Rc<overlay::Panel>, readout: &readout_view::Readout, chosen: &std::cell::Cell<readout::Settings>, wait: &dyn Fn(&dyn Fn() -> bool),
+) {
+    use readout::Spot;
+    panel.pins[1].emit_clicked();
+    let holder = panel.holder();
+    readout.window.set_child(None::<&gtk4::Widget>);
+    holder.hold(&readout.area, Spot::TopLeft);
+    let layer = readout.area.parent().expect("the panel's window");
+    let at = || {
+        let bounds = readout.area.compute_bounds(&layer).expect("a place");
+        (bounds.x() as i32 - 12, bounds.y() as i32 - 12)
+    };
+    wait(&|| readout.area.width() > 1);
+    assert_eq!(at(), (0, 0));
+    holder.drag_by((2.0, 1.0));
+    assert_eq!(chosen.get().spot, Spot::TopLeft, "a click moved the readout");
+    holder.drag_by((0.0, 60.0));
+    assert_eq!(chosen.get().spot, Spot::At(0, 60));
+    wait(&|| at() == (0, 60));
+    holder.drag_by((10.0, -45.0));
+    assert_eq!(chosen.get().spot, Spot::TopLeft, "it did not snap");
+    wait(&|| at() == (0, 0));
+    holder.release();
+    assert!(readout.area.parent().is_none());
 }
 
 fn verify_declined_extension(session: &std::rc::Rc<Session>) {

@@ -85,7 +85,7 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name(name.into()).spawn(work);
 }
 
-fn signals(bus: &Connection, interface: &'static str, member: &'static str, first: &'static str) -> Result<MessageIterator, String> {
+pub fn signals(bus: &Connection, interface: &'static str, member: &'static str, first: &'static str) -> Result<MessageIterator, String> {
     let rule = || -> zbus::Result<MatchRule<'static>> {
         Ok(MatchRule::builder().msg_type(message::Type::Signal).interface(interface)?.member(member)?.arg(0, first)?.build())
     };

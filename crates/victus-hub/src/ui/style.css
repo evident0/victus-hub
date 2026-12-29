@@ -432,6 +432,7 @@ window.victus .overlay-panel.eco progressbar > trough > progress { background: #
 window.victus .overlay-panel.balanced progressbar > trough > progress { background: #3f8cff; }
 window.victus .overlay-panel.performance progressbar > trough > progress { background: #e2572c; }
 window.victus .readout-panel { margin: 12px; }
+window.victus .readout-outline { border: 2px dashed rgba(255, 255, 255, 0.55); border-radius: 12px; margin: 10px; }
 window.victus .graphs-panel {
   background: rgba(22, 22, 22, 0.95);
   border: 1px solid #343434;

@@ -224,15 +224,43 @@ pub fn write_battery_inhibited(platform: &Path, inhibited: bool) -> HubResult<St
     write_sysfs(&platform.join("battery_charge_mode"), if inhibited { "inhibit" } else { "auto" })
 }
 
-/// Charge of the laptop's own battery in percent. Mice and headsets are batteries
-/// with the scope "Device".
-pub fn read_battery_percent(power_supply: &Path) -> Option<i32> {
-    fs::read_dir(power_supply).ok()?.flatten().map(|entry| entry.path())
-        .filter(|path| read_text(&path.join("type")).as_deref() == Some("Battery")
-            && read_text(&path.join("scope")).as_deref() != Some("Device")
-            && read_text(&path.join("present")).as_deref() != Some("0"))
-        .find_map(|path| read_int(&path.join("capacity")))
-        .map(|percent| percent as i32)
+/// What powers the laptop itself. Mice and headsets are power supplies with the
+/// scope "Device".
+fn power_supplies(root: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
+    let mut supplies: Vec<_> = entries.flatten().map(|entry| entry.path())
+        .filter(|path| read_text(&path.join("scope")).as_deref() != Some("Device"))
+        .filter_map(|path| Some((read_text(&path.join("type"))?, path)))
+        .collect();
+    supplies.sort();
+    supplies
+}
+
+/// The laptop's own batteries.
+fn batteries(root: &Path) -> impl Iterator<Item = PathBuf> {
+    power_supplies(root).into_iter()
+        .filter(|(kind, path)| kind == "Battery" && read_text(&path.join("present")).as_deref() != Some("0"))
+        .map(|(_, path)| path)
+}
+
+/// Charge of the laptop's battery in percent.
+pub fn read_battery_percent(root: &Path) -> Option<i32> {
+    batteries(root).find_map(|path| read_int(&path.join("capacity"))).map(|percent| percent as i32)
+}
+
+/// Whether the laptop is plugged in. A laptop without a charger entry says so
+/// through its battery.
+pub fn ac_online(root: &Path) -> Option<bool> {
+    let chargers: Vec<bool> = power_supplies(root).into_iter()
+        .filter(|(kind, _)| matches!(kind.as_str(), "Mains" | "ADP" | "USB"))
+        .map(|(_, path)| read_text(&path.join("online")).as_deref() == Some("1"))
+        .collect();
+    if !chargers.is_empty() { return Some(chargers.contains(&true)); }
+    match read_text(&batteries(root).next()?.join("status"))?.to_ascii_lowercase().as_str() {
+        "discharging" => Some(false),
+        "charging" | "full" | "not charging" => Some(true),
+        _ => None,
+    }
 }
 
 pub fn write_gpu_power(platform: &Path, level: i32) -> HubResult<String> {

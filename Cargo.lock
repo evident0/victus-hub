@@ -1542,7 +1542,6 @@ name = "victus-core"
 version = "2.3.0"
 dependencies = [
  "log",
- "serde",
  "serde_json",
  "thiserror",
 ]

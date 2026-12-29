@@ -28,3 +28,32 @@ fn client_talks_only_to_the_temporary_socket() {
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn watching_hands_over_states_until_the_daemon_ends_it() {
+    let dir = offline_scratch("watch");
+    let path = dir.join("hub.sock");
+    let stop = AtomicBool::new(false);
+    assert!(!watch_state(&path, &stop, |_| panic!("no daemon")));
+    let serve = |answer: &'static [u8]| {
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            let mut reader = BufReader::new(stream);
+            reader.read_line(&mut request).unwrap();
+            assert_eq!(request, "shortcut-events\n");
+            reader.into_inner().write_all(answer).unwrap();
+        })
+    };
+    let mut seen = Vec::new();
+    let server = serve(b"OK\tshortcut-events\nSTATE\t{\"revision\":1}\nSHOW\nSTATE\tbroken\nSTATE\t{\"revision\":2}\n");
+    assert!(watch_state(&path, &stop, |value| seen.push(value["revision"].as_i64().unwrap())));
+    assert_eq!(seen, [1, 2]);
+    server.join().unwrap();
+    let server = serve(b"ERR\taccess denied\n");
+    assert!(!watch_state(&path, &stop, |_| panic!("denied")));
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}

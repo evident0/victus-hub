@@ -55,16 +55,6 @@ pub fn parse_tuned_list(output: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn parse_tuned_active(output: &str) -> Option<String> {
-    let prefix = "Current active profile:";
-    let profile = output.trim().strip_prefix(prefix)?.trim();
-    if profile.is_empty() {
-        None
-    } else {
-        Some(profile.to_owned())
-    }
-}
-
 #[cfg(test)]
 #[path = "../../../tests/rust/victus-core/profiles.rs"]
 mod tests;

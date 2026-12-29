@@ -119,7 +119,7 @@ fn valid_hex(color: &str, fallback: &str) -> String {
     let bytes = color.as_bytes();
     if bytes.len() == 7
         && bytes[0] == b'#'
-        && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
+        && bytes[1..].iter().all(u8::is_ascii_hexdigit)
     {
         color.to_owned()
     } else {
@@ -141,21 +141,11 @@ fn effect_alias(effect: &str) -> &str {
     }
 }
 
-fn known_effect(effect: &str) -> bool {
-    EFFECTS_SINGLE.iter().chain(EFFECTS_MULTI).any(|(value, _)| *value == effect)
-}
-
 pub fn normalize_effect(effect: &str, zone_count: i32) -> String {
     let lowered = effect.trim().to_ascii_lowercase();
     let raw = effect_alias(&lowered);
-    let allowed = effects_for_zone_count(zone_count);
-    if allowed.iter().any(|(value, _)| *value == raw) {
-        return raw.to_owned();
-    }
-    if known_effect(raw) {
-        return "static".to_owned();
-    }
-    "static".to_owned()
+    let known = effects_for_zone_count(zone_count).iter().any(|(value, _)| *value == raw);
+    if known { raw } else { "static" }.to_owned()
 }
 
 pub fn normalize_zone_colors(color: &str, zone_colors: &[String], zone_count: i32) -> Vec<String> {
@@ -278,7 +268,7 @@ pub fn compute_anim_color(
         }
         "sparkle" => {
             let val = fnv_mix(eff_idx, step as i32);
-            let factor = if val % 4 == 0 { 0.1 + (val % 90) as f64 / 100.0 } else { 0.2 };
+            let factor = if val.is_multiple_of(4) { 0.1 + (val % 90) as f64 / 100.0 } else { 0.2 };
             RgbColor::new(u8_trunc(r1 * factor), u8_trunc(g1 * factor), u8_trunc(b1 * factor))
         }
         "candle" => {
@@ -318,11 +308,7 @@ fn rainbow(hue: f64) -> RgbColor {
     )
 }
 
-pub fn lighting_frames(settings: &LightingSettings, zone_count: i32, step: f64) -> Vec<RgbColor> {
-    key_frames(settings, zone_count, step, &[])
-}
-
-/// Like [`lighting_frames`]. On a per-key keyboard moving effects follow where
+/// The colour of every zone. On a per-key keyboard moving effects follow where
 /// the keys are, and the ones that flicker treat every key on its own.
 pub fn key_frames(settings: &LightingSettings, zone_count: i32, step: f64, keys: &[KeySpot]) -> Vec<RgbColor> {
     let n = zone_count.max(1);

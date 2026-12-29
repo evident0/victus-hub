@@ -37,23 +37,8 @@ impl Default for PowerPolicy {
     }
 }
 
-/// Python 3 bankers rounding for halfway cases.
-pub fn python_round(value: f64) -> i64 {
-    let floor = value.floor();
-    let diff = value - floor;
-    if diff > 0.5 {
-        (floor + 1.0) as i64
-    } else if diff < 0.5 {
-        floor as i64
-    } else if (floor as i64).rem_euclid(2) == 0 {
-        floor as i64
-    } else {
-        (floor + 1.0) as i64
-    }
-}
-
 pub fn clamp_power_limit(value: i32) -> i32 {
-    let rounded = python_round(f64::from(value) / f64::from(POWER_STEP_MW)) as i32 * POWER_STEP_MW;
+    let rounded = (f64::from(value) / f64::from(POWER_STEP_MW)).round_ties_even() as i32 * POWER_STEP_MW;
     rounded.clamp(POWER_MIN_MW, POWER_MAX_MW)
 }
 

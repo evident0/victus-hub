@@ -13,7 +13,7 @@ use super::actions::{
 use super::curve::{
     begin_fan_drag, chart_size, delete_fan_point, end_fan_drag, schedule_fan_if_custom, update_fan_drag,
 };
-use super::labels::{curve_points, fan_mode_from_key};
+use super::labels::curve_points;
 use super::session::Session;
 use super::shell::on_click;
 use super::view::refresh_view;
@@ -80,7 +80,7 @@ fn wire_home(session: &Rc<Session>) {
     }
     for (button, key) in session.built.home.fan_buttons.iter().zip(session.built.home.fan_keys.clone()) {
         on_click(session, button, move |session| {
-            let Some(mode) = fan_mode_from_key(&key) else { return };
+            let Some(mode) = FanMode::from_key(&key) else { return };
             let current = FanMode::from_config(&session.model.borrow().state.fan);
             if mode == FanMode::Custom && current == FanMode::Custom {
                 show_page(session, 2);
@@ -182,7 +182,7 @@ fn couple_limits(session: &Rc<Session>, lower: &gtk4::Scale, upper: &gtk4::Scale
 fn wire_fans(session: &Rc<Session>) {
     for (button, key) in session.built.fans.mode_buttons.iter().zip(session.built.fans.mode_keys.clone()) {
         on_click(session, button, move |session| {
-            if let Some(mode) = fan_mode_from_key(&key) { apply_fan_mode(session, mode); }
+            if let Some(mode) = FanMode::from_key(&key) { apply_fan_mode(session, mode); }
         });
     }
     for (button, cpu) in [(&session.built.fans.cpu_link, true), (&session.built.fans.gpu_link, false)] {

@@ -1,18 +1,14 @@
 // The settings of the pinned readout and of the graphs, and what the readout
 // says. victus-hub-overlay has the same in readout.rs and graphs.rs.
 
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {EDGES, FREE} from './place.js';
 import {SENSORS} from './sensors.js';
 
-export const CORNERS = [
-    ['top-left', '↖', 'Top left'],
-    ['top', '↑', 'Top'],
-    ['top-right', '↗', 'Top right'],
-    ['bottom-left', '↙', 'Bottom left'],
-    ['bottom', '↓', 'Bottom'],
-    ['bottom-right', '↘', 'Bottom right'],
-];
+Gio._promisify(Gio.File.prototype, 'replace_contents_bytes_async', 'replace_contents_finish');
+
 /** How solid the panel behind the numbers is, in percent. */
 export const BACKGROUNDS = [0, 25, 50, 75, 100];
 /** A big frame rate with a row for each part, or one slim strip. */
@@ -42,8 +38,19 @@ function path() {
     return GLib.build_filenamev([GLib.get_user_config_dir(), 'victus-hub', 'overlay.conf']);
 }
 
+/** What is in the file, so that the desktop reads it only once. */
+let file = null;
+let written = Promise.resolve();
+
+/** Read the file again the next time, as another program may have changed it. */
+export function forget() {
+    file = null;
+}
+
 function open() {
-    const file = new GLib.KeyFile();
+    if (file)
+        return file;
+    file = new GLib.KeyFile();
     try {
         file.load_from_file(path(), GLib.KeyFileFlags.NONE);
     } catch {
@@ -52,9 +59,15 @@ function open() {
     return file;
 }
 
-function write(file) {
-    GLib.mkdir_with_parents(GLib.path_get_dirname(path()), 0o700);
-    file.save_to_file(path());
+/** Without making the desktop wait for a busy disk. Later changes come later. */
+function write() {
+    const [text] = file.to_data();
+    const target = Gio.File.new_for_path(path());
+    written = written.catch(() => {}).then(() => {
+        GLib.mkdir_with_parents(GLib.path_get_dirname(path()), 0o700);
+        return target.replace_contents_bytes_async(new GLib.Bytes(new TextEncoder().encode(text)), null, false, Gio.FileCreateFlags.NONE, null);
+    });
+    return written;
 }
 
 function read(get, valid, fallback) {
@@ -70,10 +83,17 @@ export function load() {
     const file = open();
     const choice = (key, choices, fallback) =>
         read(() => file.get_string(READOUT, key), value => choices.some(([name]) => name === value), fallback);
+    const number = key => read(() => file.get_integer(READOUT, key), () => true, null);
+    // A place of its own needs both numbers.
+    const [x, y] = [number('x'), number('y')];
+    const corner = read(() => file.get_string(READOUT, 'corner'),
+        value => value in EDGES || (value === FREE && x !== null && y !== null), 'top-left');
     const show = read(() => file.get_string(READOUT, 'show').split(','), () => true, USUAL_ITEMS);
     return {
         pinned: read(() => file.get_boolean(READOUT, 'pinned'), () => true, false),
-        corner: choice('corner', CORNERS, 'top-left'),
+        corner,
+        x: x ?? 0,
+        y: y ?? 0,
         background: read(() => file.get_integer(READOUT, 'background'), value => BACKGROUNDS.includes(value), 75),
         layout: choice('layout', LAYOUTS, 'card'),
         size: choice('size', SIZES, 'medium'),
@@ -81,15 +101,20 @@ export function load() {
     };
 }
 
-export function save({pinned, corner, background, layout, size, show}) {
+/** Resolves once it is on the disk. */
+export function save({pinned, corner, x, y, background, layout, size, show}) {
     const file = open();
     file.set_boolean(READOUT, 'pinned', pinned);
     file.set_string(READOUT, 'corner', corner);
+    if (corner === FREE) {
+        file.set_integer(READOUT, 'x', x);
+        file.set_integer(READOUT, 'y', y);
+    }
     file.set_integer(READOUT, 'background', background);
     file.set_string(READOUT, 'layout', layout);
     file.set_string(READOUT, 'size', size);
     file.set_string(READOUT, 'show', show.join(','));
-    write(file);
+    return write();
 }
 
 /**
@@ -119,7 +144,7 @@ export function saveGraphs({sensors, shown, pinned, x, y, width, height}) {
     file.set_boolean(GRAPHS, 'pinned', pinned);
     for (const [key, value] of Object.entries({x, y, width, height}))
         file.set_integer(GRAPHS, key, Math.round(value));
-    write(file);
+    return write();
 }
 
 /** Whether anything needs the frames of the focused window. */

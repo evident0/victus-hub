@@ -16,8 +16,4 @@ fn maps_tuned_names_onto_the_three_ui_profiles() {
 fn parses_tuned_adm_text() {
     let list = parse_tuned_list("- balanced\n- powersave\nCurrent active profile: balanced\n");
     assert_eq!(list, vec!["balanced".to_owned(), "powersave".to_owned()]);
-    assert_eq!(
-        parse_tuned_active("Current active profile: balanced\n").as_deref(),
-        Some("balanced")
-    );
 }

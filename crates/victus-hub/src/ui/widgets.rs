@@ -1,7 +1,10 @@
 //! Stock GTK pieces styled like the previous Ohman panel.
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box, Button, DropDown, Entry, Label, ListBox, ListBoxRow, Orientation, PolicyType, Scale, ScrolledWindow, SpinButton, Stack, Switch, Widget};
+use gtk4::{
+    Align, Box, Button, DropDown, Entry, Label, ListBox, ListBoxRow, Orientation, PolicyType, Scale, ScrolledWindow,
+    SpinButton, Stack, Switch, Widget,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
